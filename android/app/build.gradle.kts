@@ -135,7 +135,11 @@ android {
         }
     }
     buildTypes {
-        debug { buildConfigField("boolean", "DIAGNOSTICS", "true") }
+        debug {
+            applicationIdSuffix = ".devplus"
+            versionNameSuffix = "-dev-plus.${providers.gradleProperty("plusBuild").orNull ?: "local"}"
+            buildConfigField("boolean", "DIAGNOSTICS", "true")
+        }
         release {
             isDebuggable = false
             isJniDebuggable = false

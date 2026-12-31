@@ -194,6 +194,7 @@ internal class MicCapture(
     fun start(options: SpeechOptions, field: Int = 0, end: SpeechEnd? = null, audio: Context? = null) {
         if (active != null) return
         val ticket = Ticket(options, field, end, audio)
+        if (place == DictationPlace.Keyboard) DevPlusCleanup.prepare(context, options)
         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
         active = ticket
         publish(SpeechPhase.Opening)
@@ -341,7 +342,14 @@ internal class MicCapture(
                 if (ticket.cancelled) return@execute
                 // Labs › Automatic listens for the language: formatted and inserted in the language it was written in.
                 val options = heard.spoken?.let(ticket.options::writtenIn) ?: ticket.options
-                when (val text = heard.text?.let { SpokenText.format(it, options) }) {
+                val formatted = heard.text?.let { raw ->
+                    if (place == DictationPlace.Keyboard) {
+                        SpokenText.format(raw, options) { spoken ->
+                            DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster)
+                        }
+                    } else SpokenText.format(raw, options)
+                }
+                when (val text = formatted) {
                     null -> complete(ticket, "Couldn’t transcribe. Try again.", failed = true)
                     "" -> complete(ticket, "No speech heard")
                     else -> complete(ticket, dictationNote(note, heard.note), text, heard.text, options)

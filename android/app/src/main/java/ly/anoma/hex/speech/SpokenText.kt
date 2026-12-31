@@ -10,7 +10,9 @@ internal object SpokenText {
      * the vocabulary's spellings again (a style can capitalize "iPhone"), then Lowercase, the same wherever Hex
      * dictates. Fixes go first, on the raw transcript, so a learned spelling reaches every later stage unchanged.
      * Translation already happened in Whisper, so a translated dictation is English. */
-    fun format(raw: String, options: SpeechOptions): String {
+    fun format(raw: String, options: SpeechOptions): String = format(raw, options, null)
+
+    fun format(raw: String, options: SpeechOptions, tagger: ((String) -> String?)?): String {
         val language = if (options.translate) "en" else options.spoken.code
         // A translated dictation is the model's English: none of this phone's Word replacements or learned fixes touch it.
         val fixed = if (options.translate) raw else DictationFixes.apply(
@@ -18,7 +20,10 @@ internal object SpokenText {
         val spelled = VocabularySpelling.apply(options.vocabulary, fixed)
         if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language)
         val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
-        val cleaned = if (options.clean) SpokenCleanup.clean(spoken, language) else spoken
+        val cleaned = if (!options.clean) spoken else {
+            val tagged = if (!options.translate && language == "en") tagger?.invoke(spoken) else null
+            tagged?.takeIf { it.isNotBlank() } ?: SpokenCleanup.clean(spoken, language)
+        }
         val styled = style(cleaned, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation)
         // French spacing goes last, since every style takes the spaces before marks out; Verbatim keeps the model's.
         return FrenchSpacing.apply(finished(styled, options, language), language)

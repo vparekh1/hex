@@ -1,0 +1,27 @@
+[package]
+name = "hexcleanup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jni = "0.21.1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+tract-onnx = { version = "=0.23.11", default-features = false }
+tract-linalg = { version = "=0.23.11", features = ["multithread-mm"] }
+
+[profile.release]
+opt-level = 2
+codegen-units = 32
+strip = "debuginfo"
+
+[workspace]
