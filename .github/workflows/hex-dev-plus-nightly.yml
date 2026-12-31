@@ -1,0 +1,256 @@
+name: Hex Dev Plus nightly
+on:
+  schedule:
+    - cron: '37 3 * * *'
+      timezone: America/Toronto
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/hex-dev-plus-nightly.yml']
+
+permissions: {}
+concurrency:
+  group: hex-dev-plus-nightly
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Compare Android inputs with the last uploaded APK
+    if: github.repository == 'vparekh1/hex' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.delta.outputs.changed }}
+      head: ${{ steps.delta.outputs.head }}
+      plus: ${{ steps.delta.outputs.plus }}
+      tree: ${{ steps.delta.outputs.tree }}
+      inputs: ${{ steps.delta.outputs.inputs }}
+      prior: ${{ steps.delta.outputs.prior }}
+      changes: ${{ steps.delta.outputs.changes }}
+    steps:
+      - name: Read the last successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/hex-dev-plus-latest.json?ref=hex-builds" --jq '.content' | base64 -d > last.json
+      - name: Check upstream and collect Android changelog
+        id: delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone -q --branch dev --single-branch --filter=blob:none --no-checkout https://github.com/anomalyco/hex.git history
+          git -C history remote add plus https://github.com/vparekh1/hex.git
+          git -C history config remote.plus.promisor true
+          git -C history config remote.plus.partialCloneFilter blob:none
+          git -C history fetch -q --no-tags --filter=blob:none plus refs/heads/dev-plus:refs/remotes/plus/dev-plus
+          python3 - <<'PY'
+          import hashlib, html, json, os, re, subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", "-C", "history", *args])
+
+          def rev(name):
+              value = git("rev-parse", "--verify", name + "^{commit}").decode().strip()
+              assert re.fullmatch("[a-f0-9]{40}", value)
+              return value
+
+          old = json.loads(Path("last.json").read_text())
+          source, plus = rev("refs/remotes/origin/dev"), rev("refs/remotes/plus/dev-plus")
+          base = "c072a864c637d33f7b8cf59216193f51025fd98e"
+          for ref in [old["source"], old["plus"], base]:
+              if not re.fullmatch("[a-f0-9]{40}", ref) or rev(ref) != ref:
+                  raise ValueError("Missing baseline commit")
+
+          # Build from upstream with only the fork's Android changes. Test the actual
+          # three-way merge even when the upstream head changed outside Android.
+          git("read-tree", source)
+          patch = git("diff", "--no-renames", "--binary", "--full-index", base, plus, "--", "android")
+          if not patch:
+              raise ValueError("Missing Dev Plus changes")
+          subprocess.run(["git", "-C", "history", "apply", "--3way", "--cached", "-"], input=patch, check=True)
+          tree = git("write-tree").decode().strip()
+          if not re.fullmatch("[a-f0-9]{40}", tree):
+              raise ValueError("Invalid merged tree")
+          inputs = [
+              "android/app/src/main", "android/app/src/play", "android/app/src/diagnostics",
+              "android/app/src/debug", "android/app/build.gradle.kts", "android/app/build.gradle",
+              "android/app/proguard-rules.pro", "android/build.gradle.kts", "android/settings.gradle.kts",
+              "android/gradle.properties", "android/gradle", "android/gradlew", "android/buildSrc",
+              "android/build-logic", "android/play/policy", "resources/audio/sounds",
+              "android/devplus/Cargo.toml", "android/devplus/Cargo.lock", "android/devplus/build.rs",
+              "android/devplus/src", "android/devplus/prepare.sh", "android/devplus/deny_process_control.c",
+              "src/dictation/cleanup/guard.rs", "src/dictation/english_casing.rs",
+              *["src/dictation/cleanup/v2/" + name + ".rs" for name in
+                "atoms bpe clock crf decode itn itn/code itn/time safety v3 v3/config v3/runtime v3/render onnx/model".split()],
+          ]
+          def fingerprint(ref):
+              return hashlib.sha256(git("ls-tree", "-r", "-z", ref, "--", *inputs)).hexdigest()
+          # The initial build was produced directly from its dev-plus commit.
+          previous = old.get("inputs") or fingerprint(old["plus"])
+          current = fingerprint(tree)
+          changed = previous != current
+          changes = []
+          if changed:
+              for repo, start, end in [("anomalyco/hex", old["source"], source),
+                                       ("vparekh1/hex", old["plus"], plus)]:
+                  if start == end:
+                      continue
+                  log = git("log", "-25", "--no-renames", "--format=%H %s", start+".."+end,
+                            "--", *inputs).decode(errors="replace")
+                  for line in log.splitlines():
+                      sha, _, title = line.partition(" ")
+                      if re.fullmatch("[a-f0-9]{40}", sha):
+                          changes.append(dict(repository=repo, commit=sha, title=" ".join(title.split())[:180]))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for k, value in dict(changed=str(changed).lower(), head=source, plus=plus, tree=tree,
+                                   inputs=current, prior=old["artifact_id"], changes=json.dumps(changes)).items():
+                  print(f"{k}={value}", file=out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print("### Dev Plus changes detected" if changed else "### No Dev Plus changes. APK skipped.", file=out)
+              print(f"[Upstream](https://github.com/anomalyco/hex/commit/{source}) · [Dev Plus](https://github.com/vparekh1/hex/commit/{plus})", file=out)
+              for c in changes:
+                  print(f"- [`{c['commit'][:8]}`](https://github.com/{c['repository']}/commit/{c['commit']}) <code>{html.escape(c['title'])}</code>", file=out)
+          PY
+
+  build:
+    name: Build and verify changed Android APK
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.apk.outputs.artifact-id }}
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - name: Reproduce the exact checked Dev Plus tree
+        env:
+          SOURCE: ${{ needs.check.outputs.head }}
+          PLUS: ${{ needs.check.outputs.plus }}
+          TREE: ${{ needs.check.outputs.tree }}
+        run: |
+          set -euo pipefail
+          git init -q
+          git fetch -q --no-tags --depth=1 https://github.com/anomalyco/hex.git "$SOURCE"
+          git fetch -q --no-tags --depth=1 https://github.com/vparekh1/hex.git "$PLUS" c072a864c637d33f7b8cf59216193f51025fd98e
+          git checkout -q --detach "$SOURCE"
+          git diff --no-renames --binary --full-index c072a864c637d33f7b8cf59216193f51025fd98e "$PLUS" -- android | git apply --3way --index -
+          test "$(git write-tree)" = "$TREE"
+          test -f android/devplus/prepare.sh
+      - name: Prepare Android and Rust
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          rustup toolchain install stable --profile minimal --target aarch64-linux-android
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
+      - name: Build ARM64 tagger and verify model
+        run: bash android/devplus/prepare.sh
+      - name: Test the keyboard formatter and assemble APK
+        working-directory: android
+        run: bash gradlew --no-daemon --max-workers=2 -PplusBuild="$((GITHUB_RUN_NUMBER + 2))" :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
+      - name: Verify model, library, package and signature
+        id: verify
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          cp android/app/build/outputs/apk/debug/app-debug.apk Hex-Dev-Plus.apk
+          "$bt/aapt" dump badging Hex-Dev-Plus.apk > badging.txt
+          grep -F "package: name='ly.anoma.hex.devplus'" badging.txt
+          grep -F "application-label:'Hex Dev Plus'" badging.txt
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" badging.txt)
+          [[ "$version" =~ ^[a-zA-Z0-9.+_-]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          unzip -t Hex-Dev-Plus.apk lib/arm64-v8a/libhexcleanup.so
+          for file in cleanup_tagger_v3.int8.onnx tokenizer.json runtime.json; do
+            unzip -p Hex-Dev-Plus.apk "assets/cleanup-v3/$file" | cmp - "android/app/src/debug/assets/cleanup-v3/$file"
+          done
+          "$bt/apksigner" verify --verbose --print-certs Hex-Dev-Plus.apk
+          "$bt/zipalign" -c -P 16 4 Hex-Dev-Plus.apk
+          echo '### Hex Dev Plus ARM64 · CleanupTagger v3.1' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Each build uses a fresh debug key. Back up Plus settings before replacing an older Plus build.' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum Hex-Dev-Plus.apk >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload APK
+        id: apk
+        uses: actions/upload-artifact@v7
+        with:
+          path: Hex-Dev-Plus.apk
+          archive: false
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Record the new APK after upload
+    needs: [check, build]
+    if: needs.check.outputs.changed == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # This runner does not check out or execute upstream code.
+      - name: Confirm artifact provenance and advance the baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.check.outputs.head }}
+          PLUS: ${{ needs.check.outputs.plus }}
+          INPUTS: ${{ needs.check.outputs.inputs }}
+          PRIOR: ${{ needs.check.outputs.prior }}
+          COMMITS: ${{ needs.check.outputs.changes }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, time
+          env = os.environ
+          repo = env["GITHUB_REPOSITORY"]
+          run = int(env["GITHUB_RUN_ID"])
+          number = int(env["GITHUB_RUN_NUMBER"])
+          artifact = int(env["ARTIFACT"])
+          path = "hex-dev-plus-latest.json"
+          branch = "hex-builds"
+          def api(route, payload=None):
+              args = ["gh", "api", f"repos/{repo}/{route}"]
+              if payload:
+                  args += ["-X", "PUT", "--input", "-"]
+              return json.loads(subprocess.check_output(args, input=json.dumps(payload) if payload else None, text=True))
+          for attempt in range(5):
+              try:
+                  item = api(f"actions/artifacts/{artifact}")
+                  if item.get("digest"):
+                      break
+              except subprocess.CalledProcessError:
+                  if attempt == 4:
+                      raise
+              time.sleep(3)
+          if (item["workflow_run"]["id"] != run or item["name"] != "Hex-Dev-Plus.apk" or item["expired"]
+                  or item["size_in_bytes"] <= 0 or not re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"])):
+              raise ValueError("Missing or unexpected build artifact")
+          state = api(f"contents/{path}?ref={branch}")
+          old = json.loads(base64.b64decode(state["content"]))
+          if old["run_id"] == run and old["artifact_id"] == artifact:
+              raise SystemExit(0)
+          if old["artifact_id"] != int(env["PRIOR"]) or old.get("nightly_number", 0) >= number:
+              raise ValueError("Baseline advanced or this run is stale")
+          if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", env["VERSION"]):
+              raise ValueError("Invalid APK version")
+          url = f"https://github.com/{repo}/actions/runs/{run}/artifacts/{artifact}"
+          record = dict(version=env["VERSION"], source=env["SOURCE"], previous=old["source"],
+                        plus=env["PLUS"], previous_plus=old["plus"], inputs=env["INPUTS"], previous_inputs=old.get("inputs"),
+                        run_id=run, nightly_number=number, run_number=number+2, artifact_id=artifact, download=url,
+                        sha256=item["digest"].split(":")[1], created_at=item["created_at"],
+                        expires_at=item["expires_at"], changes=json.loads(env["COMMITS"]))
+          data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
+          api(f"contents/{path}", dict(branch=branch, sha=state["sha"],
+              message=f"Record Hex Dev Plus Android APK #{number+2} from {env['SOURCE'][:10]}",
+              content=base64.b64encode(data).decode()))
+          with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"### [Hex Dev Plus {env['VERSION']} ready]({url})", file=summary)
+              print(f"\n[Android changelog](https://github.com/{repo}/blob/{branch}/{path})", file=summary)
+          PY
