@@ -11,18 +11,97 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.repository == 'vparekh1/hex' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+  check:
+    name: Compare Android inputs with the last uploaded APK
+    if: github.repository == 'vparekh1/hex' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.delta.outputs.changed }}
+      head: ${{ steps.delta.outputs.head }}
+      base: ${{ steps.delta.outputs.base }}
+      changes: ${{ steps.delta.outputs.changes }}
     steps:
-      - name: Fetch current Anomaly dev without fork credentials
+      - name: Read the last successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/contents/hex-android-latest.json?ref=hex-builds" --jq '.content' | base64 -d > last.json
+      - name: Check upstream and collect Android changelog
+        id: delta
         shell: bash
         run: |
           set -euo pipefail
-          git clone --branch dev --single-branch --depth 1 https://github.com/anomalyco/hex.git src
-          rev=$(git -C src rev-parse HEAD)
-          echo "Source: [anomalyco/hex@$rev](https://github.com/anomalyco/hex/commit/$rev)" >> "$GITHUB_STEP_SUMMARY"
+          git clone -q --branch dev --single-branch --filter=blob:none --no-checkout https://github.com/anomalyco/hex.git history
+          python3 - <<'PY'
+          import html, json, os, re, subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", "-C", "history", *args], text=True, errors="replace").strip()
+
+          # Use the last published source even across skipped nights or failed builds.
+          base = json.loads(Path("last.json").read_text())["source"]
+          head = git("rev-parse", "HEAD")
+          for sha in (base, head):
+              if not re.fullmatch("[0-9a-f]{40}", sha):
+                  raise ValueError("Invalid commit ID")
+          if base != head:
+              git("cat-file", "-e", base + "^{commit}")
+          inputs = [
+              "android/app/src/main", "android/app/src/play", "android/app/src/diagnostics",
+              "android/app/src/debug", "android/app/*.gradle*", "android/app/proguard*",
+              "android/*.gradle*", "android/gradle.properties", "android/gradle", "android/gradlew",
+              "android/buildSrc", "android/build-logic", "android/play/policy", "resources/audio/sounds",
+              ":(exclude)android/app/src/test/**", ":(exclude)android/app/src/androidTest/**",
+              ":(exclude)android/benchmark/**", ":(exclude)android/scripts/**",
+          ]
+          changed = bool(git("diff", "--no-renames", "--name-only", base, head, "--", *inputs))
+          upstream = "https://github.com/anomalyco/hex"
+          lines = [f"### {'Android inputs changed' if changed else 'No Android changes — APK skipped'}",
+                   f"[Last APK source]({upstream}/commit/{base}) → [Checked source]({upstream}/commit/{head})"]
+          changes = []
+          if changed:
+              log = git("log", "--no-renames", "--format=%H %s", f"{base}..{head}", "--", *inputs)
+              for entry in log.splitlines()[:40]:
+                  sha, _, subject = entry.partition(" ")
+                  if re.fullmatch("[0-9a-f]{40}", sha):
+                      title = " ".join(subject.split())[:200]
+                      changes.append({"commit": sha, "title": title})
+                      lines.append(f"- [`{sha[:8]}`]({upstream}/commit/{sha}) <code>{html.escape(title)}</code>")
+              lines.append(f"[Full comparison]({upstream}/compare/{base}...{head})")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print("\n\n".join(lines), file=summary)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print("changed=" + str(changed).lower(), file=out)
+              print("head=" + head, file=out)
+              print("base=" + base, file=out)
+              print("changes=" + json.dumps(changes, separators=(",", ":")), file=out)
+          PY
+
+  build:
+    name: Build and verify changed Android APK
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.apk.outputs.artifact-id }}
+      version: ${{ steps.verify.outputs.version }}
+    steps:
+      - name: Fetch the exact checked revision without credentials
+        env:
+          REV: ${{ needs.check.outputs.head }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src fetch --depth=1 https://github.com/anomalyco/hex.git "$REV"
+          git -C src checkout -q --detach FETCH_HEAD
+          test "$(git -C src rev-parse HEAD)" = "$REV"
+          echo "Source: [anomalyco/hex@$REV](https://github.com/anomalyco/hex/commit/$REV)" >> "$GITHUB_STEP_SUMMARY"
       - name: Install upstream Android prerequisites
         shell: bash
         run: |
@@ -64,6 +143,7 @@ jobs:
           bash gradlew --no-daemon --max-workers=2 :app:assembleDebug
           test -s app/build/outputs/apk/debug/app-debug.apk
       - name: Verify debug-signed APK and record its checksum
+        id: verify
         shell: bash
         run: |
           set -euo pipefail
@@ -71,6 +151,9 @@ jobs:
           cp src/android/app/build/outputs/apk/debug/app-debug.apk Hex-Dev.apk
           "$bt/aapt" dump badging Hex-Dev.apk > badging.txt
           grep -F "package: name='ly.anoma.hex.dev' versionCode='$((1000000 + GITHUB_RUN_NUMBER))'" badging.txt
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" badging.txt)
+          [[ "$version" =~ ^[a-zA-Z0-9.+_-]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           "$bt/apksigner" verify --verbose --print-certs Hex-Dev.apk | tee verify.txt
           echo '### Hex Dev for Android ARM64' >> "$GITHUB_STEP_SUMMARY"
           echo 'Fresh debug key per build. Back up settings before uninstalling an older nightly. Play and Preview installs are separate.' >> "$GITHUB_STEP_SUMMARY"
@@ -82,9 +165,78 @@ jobs:
         with:
           path: Hex-Dev.apk
           archive: false
-          retention-days: 3
+          retention-days: 14
           if-no-files-found: error
       - name: Link the signed file
         env:
           FILE_URL: ${{ steps.apk.outputs.artifact-url }}
         run: echo "[Download Hex-Dev.apk]($FILE_URL)" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Record the new APK after upload
+    needs: [check, build]
+    if: needs.check.outputs.changed == 'true' && needs.build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      # This runner does not check out or execute upstream code.
+      - name: Confirm artifact provenance and advance the baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.check.outputs.head }}
+          PREVIOUS: ${{ needs.check.outputs.base }}
+          COMMITS: ${{ needs.check.outputs.changes }}
+          ARTIFACT: ${{ needs.build.outputs.artifact }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, re, subprocess, time
+          env = os.environ
+          repo = env["GITHUB_REPOSITORY"]
+          run = int(env["GITHUB_RUN_ID"])
+          number = int(env["GITHUB_RUN_NUMBER"])
+          artifact = int(env["ARTIFACT"])
+          path = "hex-android-latest.json"
+          branch = "hex-builds"
+          def api(route, payload=None):
+              args = ["gh", "api", f"repos/{repo}/{route}"]
+              if payload:
+                  args += ["-X", "PUT", "--input", "-"]
+              return json.loads(subprocess.check_output(args, input=json.dumps(payload) if payload else None, text=True))
+          for attempt in range(5):
+              try:
+                  item = api(f"actions/artifacts/{artifact}")
+                  if item.get("digest"):
+                      break
+              except subprocess.CalledProcessError:
+                  if attempt == 4:
+                      raise
+              time.sleep(3)
+          if (item["workflow_run"]["id"] != run or item["name"] != "Hex-Dev.apk" or item["expired"]
+                  or item["size_in_bytes"] <= 0 or not re.fullmatch(r"sha256:[a-f0-9]{64}", item["digest"])):
+              raise ValueError("Missing or unexpected build artifact")
+          state = api(f"contents/{path}?ref={branch}")
+          old = json.loads(base64.b64decode(state["content"]))
+          if old["run_id"] == run and old["artifact_id"] == artifact:
+              raise SystemExit(0)
+          if old["source"] != env["PREVIOUS"] or old["run_number"] >= number:
+              raise ValueError("Baseline advanced or this run is stale")
+          if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", env["VERSION"]):
+              raise ValueError("Invalid APK version")
+          url = f"https://github.com/{repo}/actions/runs/{run}/artifacts/{artifact}"
+          record = dict(version=env["VERSION"], source=env["SOURCE"], previous=old["source"],
+                        run_id=run, run_number=number, artifact_id=artifact, download=url,
+                        sha256=item["digest"].split(":")[1], created_at=item["created_at"],
+                        expires_at=item["expires_at"], changes=json.loads(env["COMMITS"]))
+          data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
+          api(f"contents/{path}", dict(branch=branch, sha=state["sha"],
+              message=f"Record Hex Dev Android APK #{number} from {env['SOURCE'][:10]}",
+              content=base64.b64encode(data).decode()))
+          with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"### [Hex Dev {env['VERSION']} ready]({url})", file=summary)
+              print(f"\n[Android changelog](https://github.com/{repo}/blob/{branch}/{path})", file=summary)
+          PY
