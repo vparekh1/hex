@@ -9,12 +9,23 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 add_compile_options(-fvisibility=hidden -ffunction-sections -fdata-sections)
 foreach(opt BUILD_SHARED_LIBS LLAMA_BUILD_COMMON LLAMA_BUILD_TOOLS LLAMA_BUILD_TESTS LLAMA_BUILD_APP
         LLAMA_BUILD_SERVER LLAMA_BUILD_EXAMPLES LLAMA_OPENSSL GGML_OPENMP GGML_BACKEND_DL
-        GGML_VULKAN GGML_CUDA GGML_LLAMAFILE GGML_RPC GGML_CPU_KLEIDIAI)
+        GGML_CUDA GGML_LLAMAFILE GGML_RPC GGML_CPU_KLEIDIAI)
     set(${opt} OFF CACHE BOOL "" FORCE)
 endforeach()
 if(ANDROID)
     set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
     set(GGML_CPU_ARM_ARCH armv8-a CACHE STRING "" FORCE)
+endif()
+option(HEX_VULKAN "Build the separate Vulkan worker library" OFF)
+set(GGML_VULKAN ${HEX_VULKAN} CACHE BOOL "" FORCE)
+if(HEX_VULKAN)
+    # The r27 NDK provides the Android loader stub but lacks Vulkan-Hpp.
+    FetchContent_Declare(vkheaders
+        URL https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/refs/tags/vulkan-sdk-1.4.370.0
+        URL_HASH SHA256=e5c30210ffe513138552c12f5e3cc98224c9982df6ed93a4b7c76e7a8524ac1e
+        TLS_VERIFY ON SOURCE_SUBDIR unused)
+    FetchContent_MakeAvailable(vkheaders)
+    set(Vulkan_INCLUDE_DIR "${vkheaders_SOURCE_DIR}/include" CACHE PATH "" FORCE)
 endif()
 find_program(PATCH_PROGRAM patch REQUIRED)
 FetchContent_Declare(llama_cpp
@@ -26,6 +37,10 @@ FetchContent_Declare(llama_cpp
 FetchContent_MakeAvailable(llama_cpp)
 add_library(hexqwen SHARED hexqwen.cpp)
 target_link_libraries(hexqwen PRIVATE llama)
+if(HEX_VULKAN)
+    set_target_properties(hexqwen PROPERTIES OUTPUT_NAME hexqwen_vk)
+    target_compile_definitions(hexqwen PRIVATE HEX_VULKAN)
+endif()
 target_link_options(hexqwen PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 if(ANDROID)
     target_link_libraries(hexqwen PRIVATE log android)

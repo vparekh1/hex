@@ -36,6 +36,17 @@ import ly.anoma.hex.speech.*
             installed -> {
                 Entry("Qwen3-1.7B", "Verified 4-bit model. Runs on this device. " + status,
                     if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = 5)
+                val state by QwenWorker.backend.collectAsState()
+                val backend = state ?: remember(app) { QwenWorker.current(app) }
+                Rule()
+                when {
+                    backend.testing -> Entry("Testing Vulkan", "Checking two sample transcripts. Allow up to 90 seconds. Dictation uses Smart during the test.",
+                        "Cancel", { QwenWorker.useCpu(app) }, noteLines = 5)
+                    backend.enabled -> Entry("Qwen on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
+                        "Use CPU", { QwenWorker.useCpu(app) }, noteLines = 4)
+                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Test two fixed samples and switch to GPU only if both pass." },
+                        "Test Vulkan", { QwenWorker.test(app) }, noteLines = 4)
+                }
                 if (confirm) {
                     Rule()
                     Entry("Remove model?", "Intelligent and Rambler will fall back to Smart.",

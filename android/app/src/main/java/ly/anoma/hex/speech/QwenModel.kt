@@ -27,7 +27,7 @@ internal object QwenModel {
 
     @Synchronized fun remove(context: Context) {
         if (state.value.busy) return
-        QwenWorker.unload()
+        QwenWorker.useCpu(context.applicationContext)
         for (f in listOf(file(context), partial(context))) {
             if (f.exists() && !f.delete()) {
                 state.value = State("Could not remove model. Try again.")

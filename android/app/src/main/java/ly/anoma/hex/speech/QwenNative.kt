@@ -1,7 +1,7 @@
 package ly.anoma.hex.speech
 
 internal object QwenNative {
-    init { System.loadLibrary("hexqwen") }
+    init { System.loadLibrary(if (android.app.Application.getProcessName().endsWith(":qwen_vk")) "hexqwen_vk" else "hexqwen") }
     external fun load(path: ByteArray): Boolean
     external fun run(prompt: ByteArray, millis: Int): ByteArray?
     external fun abort()

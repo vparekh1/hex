@@ -1,7 +1,8 @@
-// CPU-only Qwen3. The Kotlin inference worker serializes load, run and release.
+// CPU and Vulkan builds of Qwen3 run in separate processes. The Kotlin inference worker serializes load, run and release.
 // Each request gets an independent context. Never log a transcript or tokens.
 #include <jni.h>
 #include <llama.h>
+#include <ggml-backend.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -35,6 +36,11 @@ std::string generate(const std::string &prompt, Clock::time_point deadline) {
     int n = llama_tokenize(vocab, prompt.data(), int(prompt.size()), tokens.data(), context, false, true);
     if (n <= 0 || n > context - 128) return {};
     auto settings = llama_context_default_params();
+#ifdef HEX_VULKAN
+    // Keep the first Android path conservative. llama.cpp applies its Qualcomm
+    // AVOID_8BIT_VECTORS workaround automatically based on the Vulkan driver ID.
+    settings.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+#endif
     settings.n_ctx = context;
     settings.n_batch = settings.n_ubatch = batch;
     settings.n_threads = settings.n_threads_batch = 4;
@@ -92,7 +98,17 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         }();
         (void)initialized;
         auto params = llama_model_default_params();
+#ifdef HEX_VULKAN
+        // Never let an unsupported device pass the on-device GPU test via CPU-only inference.
+        auto gpu = ggml_backend_dev_by_name("Vulkan0");
+        if (!gpu) return false;
+        static ggml_backend_dev_t devices[] = { gpu, nullptr };
+        params.devices = devices;
+        params.split_mode = LLAMA_SPLIT_MODE_NONE;
+        params.n_gpu_layers = -1;
+#else
         params.n_gpu_layers = 0;
+#endif
         params.load_mode = LLAMA_LOAD_MODE_MMAP;
         model = llama_model_load_from_file(bytes(env, path).c_str(), params);
         return model != nullptr;

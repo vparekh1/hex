@@ -17,9 +17,17 @@ In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and
 * **Intelligent** passes Smart output to Qwen with the [iPhone instructions and acceptance rules](https://github.com/anomalyco/hex/blob/dc0f6c070a47845aab6227d022f90033c709c3d2/ios/HEXMobile/TranscriptCleanup.swift). The port measures Unicode code points for the length limit and also excludes model control tokens. The model is different from Apple's and can make different corrections.
 * **Rambler** gives Qwen a separate editing prompt and more room to shorten and rearrange. It still checks numbers, negatives, pronouns, overlap and signs of a reply. Review edits before sending. These checks cannot guarantee that meaning is unchanged.
 
-For the last two modes, tap **Download** in Dictation once. This fetches [Unsloth's Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0, 1.11 GB) over HTTPS, checks its size and SHA-256, and stores it privately outside backups. Keep Settings open during download. A partial download can be resumed or deleted. You can remove the model from the same screen. Only model retrieval needs a connection. Inference runs locally on the CPU with thinking disabled and fresh context per utterance. No text is sent to the model host.
+For the last two modes, tap **Download** in Dictation once. This fetches [Unsloth's Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0, 1.11 GB) over HTTPS, checks its size and SHA-256, and stores it privately outside backups. Keep Settings open during download. A partial download can be resumed or deleted. You can remove the model from the same screen. Only model retrieval needs a connection. Inference runs locally on the selected processor with thinking disabled and fresh context per utterance. No text is sent to the model host.
 
 The keyboard preloads weights while recording. Qwen has 2,048 context tokens, up to 1,024 generated tokens and a 12-second total wait on Android. Missing weights, low memory, overly long input, timeout or a rejected rewrite leave the Smart result intact. The keyboard then applies your style and vocabulary. The Qwen worker releases the model after a minute of inactivity. The settings row shows the last Qwen result status without any transcript.
+
+## Try Vulkan on Android
+
+After the model download, open **Settings → Dictation → Qwen on CPU → Test Vulkan**. Keep Settings open for up to 90 seconds while the phone compiles shaders and checks two fixed sample transcripts. One contains a negation and a time, the other is a question. The app switches Intelligent and Rambler to Vulkan only if both answers match exactly. You can tap **Use CPU** at any time. Standard and Smart are unchanged.
+
+The two ARM64 libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). This includes the [Qualcomm 8-bit vector workaround](https://github.com/ggml-org/llama.cpp/pull/30821) for the Adreno 840 and related devices. The app uses Android's installed Vulkan driver and makes no system changes. GPU inference runs in a private service process with flash attention disabled. The CPU library has no Vulkan dependency.
+
+A failed check keeps CPU selected. A runtime GPU disconnect or empty result falls back to Smart for that dictation and resets the preference to CPU. The normal transcript guard still checks every rewrite. A failed validation retains the Smart result. The two test cases cannot guarantee correctness on every prompt. After a firmware fingerprint change or a model/backend revision, rerun the test. If updating llama.cpp, also bump the verified profile in QwenWorker.kt.
 
 ## Build
 
