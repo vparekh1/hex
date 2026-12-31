@@ -5,6 +5,19 @@ use std::{env, fs, path::PathBuf};
 fn main() {
     let src = PathBuf::from("../../src/dictation").canonicalize().unwrap();
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        let obj = output.join("deny_process_control.o");
+        println!("cargo:rerun-if-changed=deny_process_control.c");
+        let compiler = env::var_os("CC_aarch64_linux_android").unwrap();
+        let status = std::process::Command::new(compiler)
+            .args(["-fPIC", "-c", "deny_process_control.c", "-o"])
+            .arg(&obj)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        println!("cargo:rustc-cdylib-link-arg={}", obj.display());
+        println!("cargo:rustc-cdylib-link-arg=-Wl,--wrap=prctl");
+    }
     let cleanup = src.join("cleanup");
     fs::write(
         output.join("guard.rs"),

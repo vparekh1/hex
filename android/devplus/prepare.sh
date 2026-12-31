@@ -29,3 +29,5 @@ cp target/aarch64-linux-android/release/libhexcleanup.so "$libs/"
 for method in loadModel runModel unloadModel; do
     grep -F "Java_ly_anoma_hex_speech_DevPlusCleanup_$method" target/exports.txt
 done
+# Run Hex's unchanged policy early, before the longer Gradle build.
+"$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhexcleanup.so" -P ../app/src/main/cpp/check-imports.cmake
