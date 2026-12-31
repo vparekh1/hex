@@ -1,6 +1,12 @@
 # Hex Dev Plus for Android
 
-This fork builds an independent ARM64 debug APK on pushes to the dev-plus branch. The application ID is `ly.anoma.hex.devplus`. It can coexist with Hex Dev, Hex Preview and the Play build. Each GitHub runner generates a new debug signing key, so back up your Plus settings before uninstalling a previous Plus build.
+This fork builds an independent ARM64 debug APK on pushes to the dev-plus branch. The application ID is `ly.anoma.hex.devplus`. It can coexist with Hex Dev, Hex Preview and the Play build. Push and nightly builds use the same persistent signing certificate. Export any settings or vocabulary you want to keep before replacing the old temporary-key Dev Plus build. Subsequent builds signed with this certificate install in place.
+
+## Set up the signing identity once
+
+On your Linux computer, use GitHub CLI, keytool, OpenSSL and GNU coreutils. Run `bash scripts/setup-hex-dev-plus.sh` from the dev branch. The script authenticates to GitHub, creates a dedicated PKCS12 signing key in `~/.config/hex-dev-plus/`, saves its signing bundle in the repository's HEX_DEV_PLUS_SIGNING Actions secret, and requests the first build. Keep an encrypted backup of the entire local directory. The private key and its password must stay out of the repository. Only trusted maintainers should be able to change workflows.
+
+The signing runner checks the Android package and certificate. The first successful signed build pins the certificate SHA-256 in hex-builds/hex-dev-plus-latest.json. A missing secret, a different certificate or a stale version code prevents publishing a replacement. Re-run the script with the original local backup if the secret needs restoring. Install the final Hex-Dev-Plus.apk artifact. The intermediate candidate.bin and local Gradle builds use temporary keys.
 
 ## Try the model
 

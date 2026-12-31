@@ -3,58 +3,13 @@ on:
   push:
     branches: [dev-plus]
   workflow_dispatch:
-
 permissions: {}
-concurrency:
-  group: hex-dev-plus
-  cancel-in-progress: true
-
 jobs:
-  build:
+  plus:
     if: github.repository == 'vparekh1/hex' && github.ref == 'refs/heads/dev-plus'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - name: Check out this Dev Plus commit
-        run: |
-          git init -q
-          git fetch --no-tags --depth=1 https://github.com/vparekh1/hex.git "$GITHUB_SHA"
-          git checkout --detach FETCH_HEAD
-      - name: Prepare Android and Rust
-        run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
-          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          rustup toolchain install stable --profile minimal --target aarch64-linux-android
-          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-      - name: Build ARM64 tagger and verify model
-        run: bash android/devplus/prepare.sh
-      - name: Test the keyboard formatter and assemble APK
-        working-directory: android
-        run: bash gradlew --no-daemon --max-workers=2 -PplusBuild="$GITHUB_RUN_NUMBER" :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
-      - name: Verify model, library, package and signature
-        run: |
-          set -euo pipefail
-          bt="$ANDROID_HOME/build-tools/36.0.0"
-          cp android/app/build/outputs/apk/debug/app-debug.apk Hex-Dev-Plus.apk
-          "$bt/aapt" dump badging Hex-Dev-Plus.apk > badging.txt
-          grep -F "package: name='ly.anoma.hex.devplus'" badging.txt
-          grep -F "application-label:'Hex Dev Plus'" badging.txt
-          unzip -t Hex-Dev-Plus.apk lib/arm64-v8a/libhexcleanup.so
-          for file in cleanup_tagger_v3.int8.onnx tokenizer.json runtime.json; do
-            unzip -p Hex-Dev-Plus.apk "assets/cleanup-v3/$file" | cmp - "android/app/src/debug/assets/cleanup-v3/$file"
-          done
-          "$bt/apksigner" verify --verbose --print-certs Hex-Dev-Plus.apk
-          "$bt/zipalign" -c -P 16 4 Hex-Dev-Plus.apk
-          echo '### Hex Dev Plus ARM64 · CleanupTagger v3.1' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Each build uses a fresh debug key. Back up Plus settings before replacing an older Plus build.' >> "$GITHUB_STEP_SUMMARY"
-          sha256sum Hex-Dev-Plus.apk >> "$GITHUB_STEP_SUMMARY"
-      - name: Upload APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: Hex-Dev-Plus.apk
-          archive: false
-          retention-days: 14
-          if-no-files-found: error
+    permissions:
+      actions: read
+      contents: write
+    uses: vparekh1/hex/.github/workflows/hex-dev-plus-nightly.yml@dev
+    secrets:
+      HEX_DEV_PLUS_SIGNING: ${{ secrets.HEX_DEV_PLUS_SIGNING }}
