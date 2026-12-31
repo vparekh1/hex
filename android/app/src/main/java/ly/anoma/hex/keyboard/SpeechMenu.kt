@@ -7,6 +7,9 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import ly.anoma.hex.BuildConfig
+import ly.anoma.hex.speech.CleanupMode
+import ly.anoma.hex.speech.QwenModel
 import ly.anoma.hex.R
 import ly.anoma.hex.label
 import ly.anoma.hex.speech.DictationLanguage
@@ -19,7 +22,7 @@ import kotlin.math.roundToInt
 internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                           private val title: (String) -> Unit, private val close: () -> Unit) : ScrollView(context) {
     private enum class Page(val title: Int) {
-        Home(R.string.keyboard_menu), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
+        Home(R.string.keyboard_menu), Cleanup(R.string.keyboard_menu_clean), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
         Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
     }
@@ -79,6 +82,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                 if ((prefs.language?.let { listOf(it) } ?: prefs.automaticCandidates).all { SpokenCleanup.supports(it.code) })
                     row(s(R.string.keyboard_menu_clean), onOff(prefs.clean)) { prefs.clean = !prefs.clean; home() }
                 else row(s(R.string.keyboard_menu_clean), s(R.string.keyboard_menu_clean_unavailable)) {}
+                if (BuildConfig.DEBUG) row("Cleanup mode", more(prefs.cleanupMode.name)) { show(Page.Cleanup) }
                 row(s(R.string.keyboard_menu_translate), onOff(prefs.translation)) {
                     prefs.translation = !prefs.translation; ime.nextEnglish = null; home()
                 }
@@ -90,6 +94,17 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                     row(s(R.string.voice_only), "") { close(); ime.collapseKeys() }
                 // The system's own switcher sits in the navigation bar; this reaches the next keyboard without it.
                 row(s(R.string.keyboard_next), "") { close(); ime.nextIme() }
+            }
+            Page.Cleanup -> {
+                val available = QwenModel.installed(context)
+                CleanupMode.entries.forEach { mode ->
+                    val status = if (mode.usesQwen && !available) "Get model in Settings" else ""
+                    row(mode.name, if (prefs.cleanupMode == mode) "$chosen $status".trim() else status) {
+                        prefs.cleanupMode = mode
+                        prefs.clean = true
+                        home()
+                    }
+                }
             }
             Page.Feedback -> {
                 val f = ime.feedback

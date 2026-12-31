@@ -29,7 +29,9 @@ internal object DevPlusCleanup {
         if (!BuildConfig.DEBUG || !options.clean || options.translate || options.style == Style.Verbatim) return
         if (options.spoken != DictationLanguage.English && DictationLanguage.English !in options.candidates) return
         val app = context.applicationContext
+        if (options.cleanupMode == CleanupMode.Standard) return
         worker.execute { ready(app) }
+        if (options.cleanupMode.usesQwen) QwenWorker.prepare(app)
     }
 
     private fun ready(app: Context): Boolean {
@@ -65,9 +67,16 @@ internal object DevPlusCleanup {
     }
 
     /** Called on MicCapture's transcription worker. A late answer is discarded, never pasted later. */
-    fun clean(context: Context, text: String, options: SpeechOptions, faster: Boolean): String? {
+    fun clean(context: Context, text: String, options: SpeechOptions, faster: Boolean,
+              cancelled: () -> Boolean = { false }): String? {
         if (!BuildConfig.DEBUG || text.isBlank() || text.length > 8192) return null
         val app = context.applicationContext
+        return options.cleanupMode.applyTo({ tagText(app, text, options, faster) }) { tagged ->
+            QwenWorker.refine(app, tagged, options.cleanupMode, cancelled)
+        }
+    }
+
+    private fun tagText(app: Context, text: String, options: SpeechOptions, faster: Boolean): String? {
         val future = worker.submit<String?> {
             if (!ready(app)) return@submit null
             val terms = (options.vocabulary + options.recognitionHints).distinct().joinToString("\n")

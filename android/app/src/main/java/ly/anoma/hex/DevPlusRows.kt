@@ -1,0 +1,56 @@
+package ly.anoma.hex
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import ly.anoma.hex.speech.*
+
+@Composable internal fun DevPlusRows(speech: SpeechPreferences, revision: Int, style: Style, clean: Boolean) {
+    val app = LocalContext.current.applicationContext
+    val selected = remember(revision) { speech.cleanupMode }
+    var expanded by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val download by QwenModel.state.collectAsState()
+    val status by QwenWorker.status.collectAsState()
+    val installed = remember(download) { QwenModel.installed(app) }
+    val partial = remember(download) { QwenModel.partialSize(app) > 0 }
+    val detail = when {
+        !clean -> "Enable cleanup for English dictation to use this mode."
+        style == Style.Verbatim -> "Verbatim skips cleanup. Choose another style to use this mode."
+        selected.usesQwen && !installed -> "Using Smart until you download Qwen below."
+        else -> "English keyboard dictation only. " + selected.description
+    }
+    Entry("Keyboard cleanup", detail, selected.name, { expanded = !expanded }, noteLines = 4)
+    if (expanded) {
+        for (mode in CleanupMode.entries) {
+            Rule()
+            Entry(mode.name, mode.description, if (mode == selected) "✓" else "", {
+                speech.cleanupMode = mode
+                expanded = false
+            }, noteLines = 4)
+        }
+    }
+    if (selected.usesQwen || installed || partial || download.busy || expanded) {
+        Rule()
+        when {
+            download.busy -> Entry("Qwen3-1.7B", download.note, "Pause", QwenModel::pause)
+            installed -> {
+                Entry("Qwen3-1.7B", "Verified 4-bit model. Runs on this device. " + status,
+                    if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = 5)
+                if (confirm) {
+                    Rule()
+                    Entry("Remove model?", "Intelligent and Rambler will fall back to Smart.",
+                        "Remove", { confirm = false; QwenModel.remove(app) }, noteLines = 3)
+                }
+            }
+            else -> {
+                Entry("Qwen3-1.7B", "1.11 GB from Unsloth on Hugging Face. Apache 2.0. Use Wi-Fi. " +
+                    "Dictation stays on device. " + download.note,
+                    if (partial) "Resume" else "Download", { QwenModel.download(app) }, noteLines = 7)
+                if (partial) {
+                    Rule()
+                    Entry("Partial download", value = "Delete", action = { QwenModel.remove(app) })
+                }
+            }
+        }
+    }
+}

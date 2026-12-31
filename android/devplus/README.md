@@ -8,23 +8,28 @@ On your Linux computer, use GitHub CLI, keytool, OpenSSL and GNU coreutils. Run 
 
 The signing runner checks the Android package and certificate. The first successful signed build pins the certificate SHA-256 in hex-builds/hex-dev-plus-latest.json. A missing secret, a different certificate or a stale version code prevents publishing a replacement. Re-run the script with the original local backup if the secret needs restoring. Install the final Hex-Dev-Plus.apk artifact. The intermediate candidate.bin and local Gradle builds use temporary keys.
 
-## Try the model
+## Choose a cleanup mode
 
-Enable **Hex Dev Plus** as an input method, select English and choose Polished. Turn on **Clean up what I say**. Use the microphone inside the keyboard. Try saying “Send the report on Tuesday, no wait, Wednesday.” Exact results depend on transcription. To check whether the model or rules processed the request, use `adb logcat -s HexDevPlus`. The adapter logs the result status only.
+In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and tap **Keyboard cleanup**. You can also choose **Cleanup mode** from the keyboard menu. The keyboard shortcut turns on cleanup. Select English and a style other than Verbatim. Only English keyboard dictation uses the added models. Verbatim, translation, other languages and non-keyboard recording retain their existing behavior.
 
-The keyboard preloads the model on a dedicated worker. It uses the actual recognizer result for the Parakeet or punctuated prefix. The Kotlin formatter handles replacements and vocabulary, then Rust runs the repository's schema-3 ONNX inference and guarded decoder, then Kotlin applies the chosen style. The model is bundled and runs offline. It unloads after two idle minutes. If loading, inference or the 2.2 second wait fails, the normal Android cleanup rules handle the whole utterance.
+* **Standard** uses the normal Android rules.
+* **Smart** is the default for existing installs. The bundled CleanupTagger v3.1 runs offline on a worker after replacements and vocabulary. If it fails or takes over 2.2 seconds, the Android rules take over.
+* **Intelligent** passes Smart output to Qwen with the [iPhone instructions and acceptance rules](https://github.com/anomalyco/hex/blob/dc0f6c070a47845aab6227d022f90033c709c3d2/ios/HEXMobile/TranscriptCleanup.swift). The port measures Unicode code points for the length limit and also excludes model control tokens. The model is different from Apple's and can make different corrections.
+* **Rambler** gives Qwen a separate editing prompt and more room to shorten and rearrange. It still checks numbers, negatives, pronouns, overlap and signs of a reply. Review edits before sending. These checks cannot guarantee that meaning is unchanged.
 
-Verbatim and disabled cleanup bypass the model. Translation, non-English dictation and other recording surfaces keep their upstream behavior. The Android keyboard uses its existing vocabulary and styling logic. It does not run the desktop UI or a generative rewrite service.
+For the last two modes, tap **Download** in Dictation once. This fetches [Unsloth's Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0, 1.11 GB) over HTTPS, checks its size and SHA-256, and stores it privately outside backups. Keep Settings open during download. A partial download can be resumed or deleted. You can remove the model from the same screen. Only model retrieval needs a connection. Inference runs locally on the CPU with thinking disabled and fresh context per utterance. No text is sent to the model host.
+
+The keyboard preloads weights while recording. Qwen has 2,048 context tokens, up to 1,024 generated tokens and a 12-second total wait on Android. Missing weights, low memory, overly long input, timeout or a rejected rewrite leave the Smart result intact. The keyboard then applies your style and vocabulary. The Qwen worker releases the model after a minute of inactivity. The settings row shows the last Qwen result status without any transcript.
 
 ## Build
 
-On Ubuntu with JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1 and stable Rust, run these commands from the repository root.
+On Ubuntu with JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1 Ninja, patch and stable Rust, run these commands from the repository root.
 
 ```sh
 rustup target add aarch64-linux-android
 bash android/devplus/prepare.sh
 cd android
-bash gradlew -PplusBuild=1 :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
+bash gradlew -PplusBuild=1 :app:testDebugUnitTest --tests '*DevPlus*Test' :app:assembleDebug
 ```
 
 The preparation script checks the SHA-256 of the [published ONNX archive](https://github.com/anomalyco/hex/releases/tag/model-cleanup-tagger-3) before extracting its three files. Keep the model directory version in DevPlusCleanup.kt in sync with the first 12 checksum characters when upgrading. Generated assets, native libraries and Cargo outputs should stay local.

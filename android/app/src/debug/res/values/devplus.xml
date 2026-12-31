@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">Hex Dev Plus</string>
-    <string name="settings_clean_detail">Uses CleanupTagger v3.1 offline for English keyboard dictation. Other languages use the usual rules.</string>
+    <string name="settings_clean_detail">Choose how to clean up English keyboard dictation below. Other languages use the usual rules.</string>
 </resources>

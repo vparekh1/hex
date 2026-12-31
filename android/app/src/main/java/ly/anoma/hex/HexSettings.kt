@@ -419,6 +419,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Rule(); Toggle(stringResource(R.string.settings_clean),
                                 stringResource(if (cleanAvailable) R.string.settings_clean_detail else R.string.settings_clean_unavailable),
                                 clean && cleanAvailable, enabled = cleanAvailable) { speech.clean = it }
+                            if (BuildConfig.DEBUG) {
+                                Rule()
+                                DevPlusRows(speech, revision, style, clean && cleanAvailable)
+                            }
                             Rule(); Toggle(stringResource(R.string.dictation_vocabulary), stringResource(R.string.dictation_vocabulary_detail),
                                 customVocabulary) { speech.customVocabulary = it }
                             if (customVocabulary) {

@@ -153,7 +153,8 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val candidates: List<DictationLanguage> = emptyList(),
                                    /** Labs › Dictation › Words in the field: terms read from the field as this dictation
                                     * started ([FieldWords]), hints for it alone and never forced spellings. */
-                                   val fieldHints: List<String> = emptyList()) {
+                                   val fieldHints: List<String> = emptyList(),
+                                   val cleanupMode: CleanupMode = CleanupMode.Smart) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -229,6 +230,9 @@ internal class SpeechPreferences(private val context: Context) {
     val translatable get() = DictationLanguage.Spanish in candidates.ifEmpty { listOf(spoken) }
     // Clean up what I say: on by default, as on Desktop and iPhone; off where the language has no
     // rules (SpokenCleanup.supports), which Settings says rather than a switch reading On.
+    var cleanupMode: CleanupMode
+        get() = CleanupMode.saved(prefs.getString("devPlusMode", null))
+        set(value) { prefs.edit().putString("devPlusMode", value.name).apply() }
     var clean: Boolean
         get() = prefs.getBoolean("clean", true)
         set(value) { prefs.edit().putBoolean("clean", value).apply() }
@@ -312,6 +316,6 @@ internal class SpeechPreferences(private val context: Context) {
         val vocabulary = forcedSpellings(terms, learned, learnFixes, translated)
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
-            if (customVocabulary) wordReplacements else emptyList(), candidates)
+            if (customVocabulary) wordReplacements else emptyList(), candidates, cleanupMode = cleanupMode)
     }
 }

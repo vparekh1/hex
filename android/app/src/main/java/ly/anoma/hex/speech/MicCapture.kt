@@ -345,7 +345,7 @@ internal class MicCapture(
                 val formatted = heard.text?.let { raw ->
                     if (place == DictationPlace.Keyboard) {
                         SpokenText.format(raw, options) { spoken ->
-                            DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster)
+                            DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster) { ticket.cancelled }
                         }
                     } else SpokenText.format(raw, options)
                 }

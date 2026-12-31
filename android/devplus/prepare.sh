@@ -31,3 +31,6 @@ for method in loadModel runModel unloadModel; do
 done
 # Run Hex's unchanged policy early, before the longer Gradle build.
 "$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhexcleanup.so" -P ../app/src/main/cpp/check-imports.cmake
+
+bash ../app/src/main/cpp/qwen/build.sh
+echo "Optional Qwen3-1.7B Q4_K_M, Qwen team / Unsloth, Apache-2.0. https://huggingface.co/unsloth/Qwen3-1.7B-GGUF" >> "$assets/NOTICE"
