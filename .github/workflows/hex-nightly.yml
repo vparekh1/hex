@@ -1,0 +1,132 @@
+name: Hex Android nightly
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * *'
+      timezone: America/Toronto
+
+permissions: {}
+concurrency:
+  group: hex-android-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'vparekh1/hex' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      rev: ${{ steps.source.outputs.rev }}
+    steps:
+      - name: Fetch current Anomaly dev without fork credentials
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --branch dev --single-branch --depth 1 https://github.com/anomalyco/hex.git src
+          rev=$(git -C src rev-parse HEAD)
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          echo "Source: [anomalyco/hex@$rev](https://github.com/anomalyco/hex/commit/$rev)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install upstream Android prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Set the independent Hex Dev identity and version
+        working-directory: src/android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          script = Path("app/build.gradle.kts")
+          text = script.read_text()
+          def replace(pattern, new):
+              global text
+              text, n = re.subn(pattern, new, text, flags=re.M)
+              if n != 1:
+                  raise SystemExit(f"Unexpected upstream configuration: {pattern}")
+          replace(r'^        applicationId = "ly\.anoma\.hex"$', '        applicationId = "ly.anoma.hex.dev"')
+          run = int(os.environ["GITHUB_RUN_NUMBER"])
+          replace(r'^        versionCode = \d+$', f'        versionCode = {1000000 + run}')
+          replace(r'^        versionName = "([^"]+)"$', rf'        versionName = "\g<1>-dev.{run}"')
+          script.write_text(text)
+          strings = Path("app/src/main/res/values/strings.xml")
+          data, n = re.subn(r'(<string name="app_name"[^>]*>)[^<]*</string>', r'\g<1>Hex Dev</string>', strings.read_text())
+          if n != 1:
+              raise SystemExit("Unexpected upstream name resource")
+          strings.write_text(data)
+          PY
+      - name: Build arm64 APK
+        working-directory: src/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash gradlew --no-daemon --max-workers=2 :app:assembleDebug
+          test -s app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          name: intermediate-do-not-install-${{ github.run_attempt }}
+          path: src/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v8
+        with:
+          name: intermediate-do-not-install-${{ github.run_attempt }}
+          path: input
+      - name: Verify app ID and alignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          "$bt/aapt" dump badging input/app-debug.apk > badging.txt
+          grep -F "package: name='ly.anoma.hex.dev' versionCode='$((1000000 + GITHUB_RUN_NUMBER))'" badging.txt
+          "$bt/zipalign" -c 4 input/app-debug.apk
+      - name: Re-sign in isolation and verify
+        env:
+          KEY_B64: ${{ secrets.HEX_DEV_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.HEX_DEV_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/nightly.p12"
+          trap 'rm -f "$key"' EXIT
+          : "${KEY_B64:?Set the nightly keystore secret}"
+          : "${KEY_PASSWORD:?Set the nightly password secret}"
+          printf '%s' "$KEY_B64" | base64 -d > "$key"
+          unset KEY_B64
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" sign --ks "$key" --ks-key-alias nightly --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out Hex-Dev.apk input/app-debug.apk
+          unset KEY_PASSWORD
+          "$signer" verify --verbose --print-certs Hex-Dev.apk | tee verify.txt
+          echo '### Hex Dev for Android ARM64' >> "$GITHUB_STEP_SUMMARY"
+          grep 'certificate SHA-256 digest' verify.txt >> "$GITHUB_STEP_SUMMARY"
+          sha256sum Hex-Dev.apk >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload installable APK
+        id: apk
+        uses: actions/upload-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v7
+        with:
+          path: Hex-Dev.apk
+          archive: false
+          retention-days: 3
+          if-no-files-found: error
+      - name: Link the signed file
+        env:
+          FILE_URL: ${{ steps.apk.outputs.artifact-url }}
+          REV: ${{ needs.build.outputs.rev }}
+        run: |
+          echo "[Download Hex-Dev.apk]($FILE_URL) · [Upstream source](https://github.com/anomalyco/hex/commit/$REV)" >> "$GITHUB_STEP_SUMMARY"
