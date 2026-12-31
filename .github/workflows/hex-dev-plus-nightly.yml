@@ -142,7 +142,7 @@ jobs:
   build:
     name: Build and verify changed Android APK
     needs: check
-    if: needs.check.outputs.changed == 'true' && needs.check.outputs.ready == 'true'
+    if: needs.check.outputs.changed == 'true' && (needs.check.outputs.ready == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/dev-plus'))
     permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -172,7 +172,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           rustup toolchain install stable --profile minimal --target aarch64-linux-android
           echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
-      - name: Build ARM64 tagger and verify model
+      - name: Build ARM64 cleanup libraries and verify model
         run: bash android/devplus/prepare.sh
       - name: Test the keyboard formatter and assemble APK
         working-directory: android
@@ -190,7 +190,7 @@ jobs:
           assert count == 1, "Unexpected Android versionCode declaration"
           p.write_text(text)
           PY
-          bash gradlew --no-daemon --max-workers=2 -PplusBuild="$BUILD" :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
+          bash gradlew --no-daemon --max-workers=2 -PplusBuild="$BUILD" :app:testDebugUnitTest --tests '*DevPlus*Test' :app:assembleDebug
       - name: Verify model, library, package and signature
         id: verify
         run: |
@@ -204,6 +204,10 @@ jobs:
           [[ "$version" =~ ^[a-zA-Z0-9.+_-]+$ ]]
           echo "version=$version" >> "$GITHUB_OUTPUT"
           unzip -t Hex-Dev-Plus.apk lib/arm64-v8a/libhexcleanup.so
+          if [[ -f android/app/src/main/cpp/qwen/build.sh ]]; then
+            unzip -t Hex-Dev-Plus.apk lib/arm64-v8a/libhexqwen.so
+            unzip -t Hex-Dev-Plus.apk assets/cleanup-v3/LICENSE-llama.cpp
+          fi
           for file in cleanup_tagger_v3.int8.onnx tokenizer.json runtime.json; do
             unzip -p Hex-Dev-Plus.apk "assets/cleanup-v3/$file" | cmp - "android/app/src/debug/assets/cleanup-v3/$file"
           done
@@ -211,6 +215,7 @@ jobs:
           "$bt/zipalign" -c -P 16 4 Hex-Dev-Plus.apk
           mv Hex-Dev-Plus.apk candidate.bin
       - name: Transfer the build to a fresh signing runner
+        if: needs.check.outputs.ready == 'true'
         id: candidate
         uses: actions/upload-artifact@v7
         with:
@@ -222,6 +227,7 @@ jobs:
   sign:
     name: Sign Dev Plus in isolation
     needs: [check, build]
+    if: needs.check.outputs.ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
