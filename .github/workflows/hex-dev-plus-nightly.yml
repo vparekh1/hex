@@ -4,6 +4,10 @@ on:
     - cron: '37 3 * * *'
       timezone: America/Toronto
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      HEX_DEV_PLUS_SIGNING:
+        required: true
   push:
     branches: [dev]
     paths: ['.github/workflows/hex-dev-plus-nightly.yml']
@@ -16,12 +20,16 @@ concurrency:
 jobs:
   check:
     name: Compare Android inputs with the last uploaded APK
-    if: github.repository == 'vparekh1/hex' && github.ref == 'refs/heads/dev'
+    if: github.repository == 'vparekh1/hex' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/dev-plus')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
     outputs:
+      ready: ${{ steps.setup.outputs.ready }}
+      next: ${{ steps.delta.outputs.next }}
+      code: ${{ steps.delta.outputs.code }}
+      pin: ${{ steps.delta.outputs.pin }}
       changed: ${{ steps.delta.outputs.changed }}
       head: ${{ steps.delta.outputs.head }}
       plus: ${{ steps.delta.outputs.plus }}
@@ -30,6 +38,16 @@ jobs:
       prior: ${{ steps.delta.outputs.prior }}
       changes: ${{ steps.delta.outputs.changes }}
     steps:
+      - name: Check for a permanent signing identity
+        id: setup
+        env:
+          READY: ${{ secrets.HEX_DEV_PLUS_SIGNING != '' }}
+        run: |
+          echo "ready=$READY" >> "$GITHUB_OUTPUT"
+          if [[ "$READY" != true ]]; then
+            echo '::warning::Run scripts/setup-hex-dev-plus.sh once. No temporary signing key will be published.'
+            echo 'Waiting for HEX_DEV_PLUS_SIGNING. Run scripts/setup-hex-dev-plus.sh on your own computer.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Read the last successful build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,7 +109,12 @@ jobs:
           # The initial build was produced directly from its dev-plus commit.
           previous = old.get("inputs") or fingerprint(old["plus"])
           current = fingerprint(tree)
-          changed = previous != current
+          pin = old.get("signer_sha256", "")
+          if pin and not re.fullmatch("[a-f0-9]{64}", pin):
+              raise ValueError("Invalid published signing fingerprint")
+          if "version_code" in old and not pin:
+              raise ValueError("Missing signing fingerprint")
+          changed = previous != current or not pin
           changes = []
           if changed:
               for repo, start, end in [("anomalyco/hex", old["source"], source),
@@ -106,6 +129,7 @@ jobs:
                           changes.append(dict(repository=repo, commit=sha, title=" ".join(title.split())[:180]))
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               for k, value in dict(changed=str(changed).lower(), head=source, plus=plus, tree=tree,
+                                   pin=pin, code=int(old.get("version_code", 7)), next=int(old["run_number"])+1,
                                    inputs=current, prior=old["artifact_id"], changes=json.dumps(changes)).items():
                   print(f"{k}={value}", file=out)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
@@ -118,12 +142,12 @@ jobs:
   build:
     name: Build and verify changed Android APK
     needs: check
-    if: needs.check.outputs.changed == 'true'
+    if: needs.check.outputs.changed == 'true' && needs.check.outputs.ready == 'true'
+    permissions: {}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
-      artifact: ${{ steps.apk.outputs.artifact-id }}
-      version: ${{ steps.verify.outputs.version }}
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
     steps:
       - name: Reproduce the exact checked Dev Plus tree
         env:
@@ -152,7 +176,21 @@ jobs:
         run: bash android/devplus/prepare.sh
       - name: Test the keyboard formatter and assemble APK
         working-directory: android
-        run: bash gradlew --no-daemon --max-workers=2 -PplusBuild="$((GITHUB_RUN_NUMBER + 2))" :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
+        env:
+          PREVIOUS_CODE: ${{ needs.check.outputs.code }}
+          BUILD: ${{ needs.check.outputs.next }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re
+          p = Path("app/build.gradle.kts")
+          code = int(os.environ["PREVIOUS_CODE"]) + 1
+          assert 7 < code <= 2100000000
+          text, count = re.subn(r"(?m)^        versionCode = [0-9]+$", f"        versionCode = {code}", p.read_text())
+          assert count == 1, "Unexpected Android versionCode declaration"
+          p.write_text(text)
+          PY
+          bash gradlew --no-daemon --max-workers=2 -PplusBuild="$BUILD" :app:testDebugUnitTest --tests '*DevPlusTest' :app:assembleDebug
       - name: Verify model, library, package and signature
         id: verify
         run: |
@@ -171,8 +209,90 @@ jobs:
           done
           "$bt/apksigner" verify --verbose --print-certs Hex-Dev-Plus.apk
           "$bt/zipalign" -c -P 16 4 Hex-Dev-Plus.apk
-          echo '### Hex Dev Plus ARM64 · CleanupTagger v3.1' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Each build uses a fresh debug key. Back up Plus settings before replacing an older Plus build.' >> "$GITHUB_STEP_SUMMARY"
+          mv Hex-Dev-Plus.apk candidate.bin
+      - name: Transfer the build to a fresh signing runner
+        id: candidate
+        uses: actions/upload-artifact@v7
+        with:
+          path: candidate.bin
+          archive: false
+          retention-days: 1
+          if-no-files-found: error
+
+  sign:
+    name: Sign Dev Plus in isolation
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      artifact: ${{ steps.apk.outputs.artifact-id }}
+      version: ${{ steps.signer.outputs.version }}
+      code: ${{ steps.signer.outputs.code }}
+      cert: ${{ steps.signer.outputs.cert }}
+    steps:
+      # No checkout, Gradle, Cargo or code from either source tree on this runner.
+      - name: Fetch the exact APK candidate from this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.build.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          [[ "$ID" =~ ^[0-9]+$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$ID"
+          gh api "$endpoint" > artifact.json
+          jq -e --argjson run "$GITHUB_RUN_ID" '.workflow_run.id == $run and .name == "candidate.bin" and .expired == false' artifact.json
+          digest=$(jq -r '.digest' artifact.json)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "$endpoint/zip" > candidate.bin
+          echo "${digest#sha256:}  candidate.bin" | sha256sum --check
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging candidate.bin > before.txt
+          grep -F "package: name='ly.anoma.hex.devplus'" before.txt
+      - name: Require the same certificate and a higher version code
+        id: signer
+        env:
+          SIGNING_BUNDLE: ${{ secrets.HEX_DEV_PLUS_SIGNING }}
+          PIN: ${{ needs.check.outputs.pin }}
+          PREVIOUS_CODE: ${{ needs.check.outputs.code }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          bt="$ANDROID_HOME/build-tools/36.0.0"
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          test -n "$SIGNING_BUNDLE" || { echo '::error::Missing HEX_DEV_PLUS_SIGNING secret'; exit 1; }
+          printf '%s' "$SIGNING_BUNDLE" | base64 -d > "$tmp/bundle"
+          unset SIGNING_BUNDLE
+          head -c 65 "$tmp/bundle" > "$tmp/pass"
+          tail -c +66 "$tmp/bundle" > "$tmp/key.p12"
+          cert=$(keytool -exportcert -keystore "$tmp/key.p12" -storepass:file "$tmp/pass" -alias devplus | sha256sum | cut -d' ' -f1)
+          [[ "$cert" =~ ^[0-9a-f]{64}$ ]]
+          if [[ -n "$PIN" && "$cert" != "$PIN" ]]; then
+            echo '::error::Dev Plus certificate changed. Restore the original secret.'
+            exit 1
+          fi
+          "$bt/apksigner" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias devplus \
+            --ks-pass "file:$tmp/pass" --v4-signing-enabled false \
+            --out Hex-Dev-Plus.apk candidate.bin
+          rm -rf "$tmp"
+          "$bt/apksigner" verify --verbose --print-certs Hex-Dev-Plus.apk > verified.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $cert" verified.txt
+          grep -Fx 'Number of signers: 1' verified.txt
+          "$bt/zipalign" -c -P 16 4 Hex-Dev-Plus.apk
+          "$bt/aapt" dump badging Hex-Dev-Plus.apk > package.txt
+          grep -F "package: name='ly.anoma.hex.devplus'" package.txt
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" package.txt)
+          code=$(sed -n "s/^package: .*versionCode='\([0-9]*\)'.*/\1/p" package.txt)
+          [[ "$version" =~ ^[a-zA-Z0-9.+_-]+$ && "$code" =~ ^[0-9]+$ && "$code" -gt "$PREVIOUS_CODE" ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "cert=$cert" >> "$GITHUB_OUTPUT"
+          echo "Dev Plus signer SHA-256 \`$cert\`" >> "$GITHUB_STEP_SUMMARY"
           sha256sum Hex-Dev-Plus.apk >> "$GITHUB_STEP_SUMMARY"
       - name: Upload APK
         id: apk
@@ -185,8 +305,8 @@ jobs:
 
   publish:
     name: Record the new APK after upload
-    needs: [check, build]
-    if: needs.check.outputs.changed == 'true' && needs.build.result == 'success'
+    needs: [check, sign]
+    if: needs.sign.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -202,8 +322,10 @@ jobs:
           INPUTS: ${{ needs.check.outputs.inputs }}
           PRIOR: ${{ needs.check.outputs.prior }}
           COMMITS: ${{ needs.check.outputs.changes }}
-          ARTIFACT: ${{ needs.build.outputs.artifact }}
-          VERSION: ${{ needs.build.outputs.version }}
+          ARTIFACT: ${{ needs.sign.outputs.artifact }}
+          CERT: ${{ needs.sign.outputs.cert }}
+          CODE: ${{ needs.sign.outputs.code }}
+          VERSION: ${{ needs.sign.outputs.version }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -236,19 +358,24 @@ jobs:
           old = json.loads(base64.b64decode(state["content"]))
           if old["run_id"] == run and old["artifact_id"] == artifact:
               raise SystemExit(0)
-          if old["artifact_id"] != int(env["PRIOR"]) or old.get("nightly_number", 0) >= number:
+          cert, code = env["CERT"], int(env["CODE"])
+          if not re.fullmatch("[a-f0-9]{64}", cert) or old.get("signer_sha256", cert) != cert:
+              raise ValueError("Signing identity changed")
+          sequence = int(old["run_number"]) + 1
+          if old["artifact_id"] != int(env["PRIOR"]) or code != int(old.get("version_code", 7))+1:
               raise ValueError("Baseline advanced or this run is stale")
           if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", env["VERSION"]):
               raise ValueError("Invalid APK version")
           url = f"https://github.com/{repo}/actions/runs/{run}/artifacts/{artifact}"
           record = dict(version=env["VERSION"], source=env["SOURCE"], previous=old["source"],
                         plus=env["PLUS"], previous_plus=old["plus"], inputs=env["INPUTS"], previous_inputs=old.get("inputs"),
-                        run_id=run, nightly_number=number, run_number=number+2, artifact_id=artifact, download=url,
+                        run_id=run, nightly_number=number, run_number=sequence, artifact_id=artifact,
+                        version_code=code, signer_sha256=cert, first_stable="signer_sha256" not in old, download=url,
                         sha256=item["digest"].split(":")[1], created_at=item["created_at"],
                         expires_at=item["expires_at"], changes=json.loads(env["COMMITS"]))
           data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
           api(f"contents/{path}", dict(branch=branch, sha=state["sha"],
-              message=f"Record Hex Dev Plus Android APK #{number+2} from {env['SOURCE'][:10]}",
+              message=f"Record Hex Dev Plus Android APK #{sequence} from {env['SOURCE'][:10]}",
               content=base64.b64encode(data).decode()))
           with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
               print(f"### [Hex Dev Plus {env['VERSION']} ready]({url})", file=summary)
