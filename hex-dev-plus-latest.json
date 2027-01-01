@@ -1,28 +1,33 @@
 {
-  "version": "0.2.4-dev-plus.24",
+  "version": "0.2.4-dev-plus.25",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
   "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "7d6fa38508385e1fe3129eb503efa8c2dd35d018",
-  "previous_plus": "7d19dd025b3125dbb977c27f801c7dc91cdfed82",
-  "inputs": "fdeadb17fe5205989d01fc001676b37f9b9a03739fc4d9108e8cd9ed5aab8d6c",
-  "previous_inputs": "bb28929dc218f8050d559b6666f1e9dfe4be8305ca9c601b1963b2b175c0e6cc",
-  "run_id": 53200335699,
-  "nightly_number": 36,
-  "run_number": 24,
-  "artifact_id": 18427008785,
-  "version_code": 29,
+  "plus": "e196459d7bdf3ad381cfac60d1253717b883d468",
+  "previous_plus": "7d6fa38508385e1fe3129eb503efa8c2dd35d018",
+  "inputs": "758f881182d0923bda2b54669b50684d0bc555d281e50bdb1ba29866f789d2b5",
+  "previous_inputs": "fdeadb17fe5205989d01fc001676b37f9b9a03739fc4d9108e8cd9ed5aab8d6c",
+  "run_id": 53205689569,
+  "nightly_number": 38,
+  "run_number": 25,
+  "artifact_id": 18429420246,
+  "version_code": 30,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53200335699/artifacts/18427008785",
-  "sha256": "21cad97929a072a0a13179049017dc48fe7c05195120ec12b511c669db5f71be",
-  "created_at": "2027-01-01T21:38:38Z",
-  "expires_at": "2027-01-15T21:38:36Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53205689569/artifacts/18429420246",
+  "sha256": "023891fcca72397b20a2d64132d83f7424a9d1e4051c1b01aa8acb8a7c486caf",
+  "created_at": "2027-01-01T22:17:05Z",
+  "expires_at": "2027-01-15T22:17:01Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "7d6fa38508385e1fe3129eb503efa8c2dd35d018",
-      "title": "Add opt-in masked clipboard history for sensitive text and keep copied Hex reports"
+      "commit": "e196459d7bdf3ad381cfac60d1253717b883d468",
+      "title": "Browse and search Tenor in the Dev Plus GIF keyboard with offline recents and saves"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "d6bc212e5cf69c92e8c6bd19b7f61b7e57dd9629",
+      "title": "Check keyless Tenor search, featured metadata and GIF delivery for Android"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-29-18427008785/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-30-18429420246/Hex-Dev-Plus.apk"
 }
