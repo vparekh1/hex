@@ -22,11 +22,17 @@ fun main(args: Array<String>) {
             it.setIntraOpNumThreads(2)
             it.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
             env.createSession(model.absolutePath, it).also { graph ->
-                println("::notice::Parakeet $part ${graph.inputNames} -> ${graph.outputNames}")
+                println("::notice::Parakeet $part ${graph.inputInfo.values} -> ${graph.outputInfo.values}")
             }
         }
     }.use {
-        val result = it.transcribe(pcm)
+        val result = try {
+            it.transcribe(pcm)
+        } catch (error: Throwable) {
+            println("::error::Parakeet model error " + error.stackTraceToString().take(800).replace('\n', ' '))
+            throw error
+        }
+        println("::notice::Bundled test clip output " + result.take(250).replace(Regex("[^a-zA-Z .',?!]"), "_"))
         check(passesParakeetProbe(result)) { "Fixed speech clip failed the transcription check" }
         println("::notice::Parakeet passed the 11-second transcription check with the v3 vocabulary")
     }
