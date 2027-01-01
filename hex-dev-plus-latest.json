@@ -1,27 +1,27 @@
 {
-  "version": "0.2.4-dev-plus.7",
+  "version": "0.2.4-dev-plus.8",
   "source": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
-  "previous": "256f9a2f06dc97c67f489e36769eea037509068e",
-  "plus": "40d1c74fb4a8a38126d163d1e3fc0b7ae309b4b5",
-  "previous_plus": "6ac22866a358fc3c1e76913160b2ef51953de609",
-  "inputs": "f27dc0156fea3a79f84f116b67d6914dc9f9502161b895128975a5f966b69f3c",
-  "previous_inputs": "c0572cac1575cbec6336ca849120904c72991b45840b49a920d4727ad2a71a9a",
-  "run_id": 53075779386,
-  "nightly_number": 9,
-  "run_number": 7,
-  "artifact_id": 18376498390,
-  "version_code": 12,
+  "previous": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
+  "plus": "f727c524f2982be4bd4e85c68e1240ee9a5bd6f3",
+  "previous_plus": "40d1c74fb4a8a38126d163d1e3fc0b7ae309b4b5",
+  "inputs": "0376d8e18d674478e671b8d34e12c29188371a73c04f6da5bf6219053891f92c",
+  "previous_inputs": "f27dc0156fea3a79f84f116b67d6914dc9f9502161b895128975a5f966b69f3c",
+  "run_id": 53077059904,
+  "nightly_number": 10,
+  "run_number": 8,
+  "artifact_id": 18377522429,
+  "version_code": 13,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53075779386/artifacts/18376498390",
-  "sha256": "d485f04da572a03dbaca287968253582e1031911e568c1700c2118746b9b7ec6",
-  "created_at": "2027-01-01T02:46:07Z",
-  "expires_at": "2027-01-15T02:46:04Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53077059904/artifacts/18377522429",
+  "sha256": "589c6f63663da5a1c648cd90efe7b7259bfe42e9cf6b9acaf71ede426d2ba094",
+  "created_at": "2027-01-01T03:06:08Z",
+  "expires_at": "2027-01-15T03:06:06Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "40d1c74fb4a8a38126d163d1e3fc0b7ae309b4b5",
-      "title": "Cache Qwen Vulkan shaders and diagnose probes, tune English scoring and check Dev Plus updates"
+      "commit": "f727c524f2982be4bd4e85c68e1240ee9a5bd6f3",
+      "title": "Reuse fused Vulkan shaders created by the fixed verification samples"
     }
   ]
 }
