@@ -11,21 +11,20 @@
 +        hexvk::stats.pipelineError = e.code().value();
          std::cerr << "ggml_vulkan: compute pipeline creation failed for " << pipeline->name << ": " << e.what() << std::endl;
          throw;
-@@ -2386,4 +2388,8 @@
+@@ -2386,4 +2388,7 @@
  vk_compiled_shader ggml_vk_compile_variant(size_t size, const char * data, bool optimize, const std::string & epilogue, size_t n_slots) {
      vk_compiled_shader result;
-+    const bool reusable = epilogue.empty() && n_slots == 0;
-+    hexvk::Shader disk(data, size, optimize);
-+    if (reusable && disk.read(result.spirv)) return result;
++    hexvk::Shader disk(data, size, optimize, epilogue, n_slots);
++    if (disk.read(result.spirv)) return result;
 +    hexvk::Compiling compiling;
      ggml_vk_compile_shader_variant(size, data, optimize, epilogue.data(), epilogue.size(), n_slots,
          [](void * user, const uint32_t * words, size_t count, const char * error) {
-@@ -2395,4 +2401,10 @@
+@@ -2395,4 +2400,10 @@
              }
          }, &result);
 +    if (!result.spirv.empty()) {
 +        ++hexvk::stats.compiled;
-+        if (reusable) disk.save(result.spirv);
++        disk.save(result.spirv);
 +    } else {
 +        hexvk::stats.error = "Shader compilation failed";
 +    }

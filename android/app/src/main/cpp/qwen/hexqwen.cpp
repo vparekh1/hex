@@ -219,10 +219,11 @@ Java_ly_anoma_hex_speech_QwenNative_release(JNIEnv *, jobject) {
 
 #ifdef HEX_VULKAN
 extern "C" JNIEXPORT void JNICALL
-Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteArray path) {
+Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteArray path, jboolean probe) {
     // Runs on the serialized inference thread, before backend initialization.
     auto &s = hexvk::stats;
     if (s.dir.empty() && !model) s.dir = bytes(env, path);
+    s.probe = probe;
     s.error = nullptr;
     s.pipelineError = 0;
     s.compiled = s.hits = s.writes = 0;

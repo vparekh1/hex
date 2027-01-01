@@ -8,12 +8,13 @@
 #include <vector>
 #include <unistd.h>
 
-// Only static Shaderc recipes go here. No prompts, model tensors or driver
-// handles. The Android code-cache directory is private and evictable.
+// Persist only static recipes and variants from the fixed verification prompts.
+// The Android code-cache directory is private and evictable.
 namespace hexvk {
 struct Stats {
     std::string dir;
     std::atomic<unsigned> hits{0}, compiled{0}, writes{0}, busy{0};
+    std::atomic<bool> probe{false};
     std::atomic<int> pipelineError{0};
     std::atomic<const char *> phase{"Starting Vulkan"};
     std::atomic<const char *> error{nullptr};
@@ -28,15 +29,25 @@ inline uint64_t checksum(const void *bytes, size_t size, uint64_t hash = 1469598
 
 class Shader {
     std::string key, file;
+    bool writable = false;
     static constexpr size_t limit = 512 * 1024; // words
     struct Header { uint64_t keyBytes, count, sum; };
     using File = std::unique_ptr<FILE, int (*)(FILE *)>;
 
 public:
-    Shader(const char *recipe, size_t size, bool optimize) {
-        if (stats.dir.empty() || size > 65536) return;
+    Shader(const char *recipe, size_t size, bool optimize, const std::string &epilogue = {}, size_t slots = 0) {
+        if (stats.dir.empty() || size > 65536 || epilogue.size() > 65536) return;
         key.assign(recipe, size);
         key += optimize ? '1' : '0';
+        if (epilogue.empty() && slots == 0) {
+            writable = true;
+        } else {
+            // Fused GLSL can depend on tensor dimensions. Real dictation may
+            // reuse a matching variant but must never create a new entry.
+            writable = stats.probe.load();
+            key += ":" + std::to_string(size) + ":" + std::to_string(slots) + ":" + epilogue;
+            key += ':';
+        }
         file = stats.dir + "/" + std::to_string(checksum(key.data(), key.size())) + ".spv";
     }
 
@@ -58,7 +69,7 @@ public:
     }
 
     void save(const std::vector<uint32_t> &words) const {
-        if (file.empty() || words.size() < 5 || words.size() > limit || words.front() != 0x07230203) return;
+        if (!writable || file.empty() || words.size() < 5 || words.size() > limit || words.front() != 0x07230203) return;
         std::string tmp = file + ".XXXXXX";
         int fd = mkstemp(&tmp[0]);
         if (fd == -1) return;

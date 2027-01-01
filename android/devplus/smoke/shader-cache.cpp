@@ -23,4 +23,13 @@ int main(int argc, char **argv) {
     warm.save(shader);
     assert(cold.read(result));
     assert(hexvk::stats.hits == 2 && hexvk::stats.writes == 2);
+    hexvk::Shader live("recipe", 6, true, "fused", 2);
+    live.save(shader);
+    assert(!live.read(result));
+    hexvk::stats.probe = true;
+    hexvk::Shader("recipe", 6, true, "fused", 2).save(shader);
+    hexvk::stats.probe = false;
+    assert(live.read(result));
+    assert(!hexvk::Shader("recipe", 6, true, "fused", 3).read(result));
+    assert(!hexvk::Shader("recipe", 6, true, "other", 2).read(result));
 }

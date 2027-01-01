@@ -22,7 +22,7 @@ internal class VulkanCleanupService : Service() {
         private val inference = Executors.newSingleThreadExecutor { task ->
             Thread(null, task, "hex-qwen-vulkan", 8L * 1024 * 1024)
         }
-        private var configured = false // inference thread only
+        private var probeMode: Boolean? = null // inference thread only
     }
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -59,14 +59,14 @@ internal class VulkanCleanupService : Service() {
                     if (remaining() <= 0) failure = "Deadline expired before GPU startup"
                     else if (!QwenModel.installed(this)) failure = "Qwen model file is missing"
                     else {
-                        if (!configured || (probe && input == null)) {
+                        if (probeMode != probe || (probe && input == null)) {
                             if (probe) respond(true, "Loading the Vulkan library")
                             val path = runCatching {
                                 val dir = File(codeCacheDir, "qwen-vk-1.3.0-v1-${Build.FINGERPRINT.hashCode()}")
                                 if (dir.isDirectory || dir.mkdirs()) dir.absolutePath else ""
                             }.getOrDefault("")
-                            QwenNative.configureVulkan(path.encodeToByteArray())
-                            configured = true
+                            QwenNative.configureVulkan(path.encodeToByteArray(), probe)
+                            probeMode = probe
                         }
                         if (probe) {
                             running.set(true)
