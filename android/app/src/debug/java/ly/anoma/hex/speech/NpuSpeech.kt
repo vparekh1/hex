@@ -21,7 +21,7 @@ internal object NpuSpeech {
         "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/parakeet_tdt/releases/v0.70.0/parakeet_tdt-onnx-float.zip",
         "zip", wifiFirst = true)
     fun refresh(app: Context) { if (S1Worker.elite) store.refresh(app) }
-    private const val revision = "tdt-v3-0.70.0-ort129-qnn251"
+    private const val revision = "tdt-v3-0.70.0-ort129-qnn251-hybrid1"
     private fun prefs(app: Context) = app.getSharedPreferences("parakeet-npu", Context.MODE_PRIVATE)
     private val verified get() = revision + Build.FINGERPRINT
     private val change = MutableStateFlow(0)
@@ -117,7 +117,7 @@ internal object NpuSpeech {
         close()
         if (!cancelled()) {
             prefs(app).edit().remove("compiled").apply()
-            select(app, false, "$stage · Using CPU. Switch on to retry.")
+            select(app, false, "$stage · Using Faster English on CPU. Switch on to retry.")
         }
         return null
     }
@@ -129,7 +129,7 @@ internal object NpuSpeech {
         worker.execute {
             try {
                 close()
-                val reuse = prefs(app).getString("compiled", null) == verified && tdtCache(app).isDirectory
+                val reuse = prefs(app).getString("compiled", null) == verified && tdtCache(app).resolve("encoder.onnx").isFile
                 val result = call(app, PROBE_TDT, Bundle().apply { putBoolean("reuse", reuse) }) { generation.get() != version }
                 if (result == null) prefs(app).edit().remove("compiled").apply()
                 if (result != null && generation.get() == version && SpeechPreferences(app).fastEnglish && ModelStore.english.installed(app) != null) {
@@ -171,7 +171,7 @@ internal object NpuSpeech {
         } catch (_: Exception) {
             task.cancel(true)
             if (!cancelled()) {
-                select(app, false, "Speech timed out · Using CPU. Switch on to retry.")
+                select(app, false, "Speech timed out · Using Faster English on CPU. Switch on to retry.")
                 worker.execute { close() }
             }
             null
@@ -193,9 +193,9 @@ internal object NpuSpeech {
             busy -> "Keep Hex open. $status…"
             !fallbackReady -> "Download Faster English first for CPU fallback."
             status.isNotBlank() -> status
-            on -> "English · Parakeet TDT 0.6B v3 on Hexagon. Switch off for CPU."
+            on -> "English · Parakeet 0.6B with Hexagon NPU encoder and CPU decoding. Switch off for Faster English."
             !ready -> "Optional NVIDIA Parakeet TDT 0.6B v3 for English. Download over Wi-Fi first."
-            else -> "Switch on to compile and verify with the built-in speech clip. Allow up to four minutes. CPU stays available."
+            else -> "Switch on to check the NPU encoder and CPU decoder with a built-in speech clip. Allow up to four minutes. Faster English stays available."
         }
         Toggle("Parakeet on NPU", info, on, enabled = !busy && (on || fallbackReady && ready),
             noteLines = Int.MAX_VALUE) { if (it) probe(app) else disable(app) }

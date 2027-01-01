@@ -75,6 +75,27 @@ class DevPlusNpuTest {
         }
     }
 
+    @Test fun onlyTheEncoderUsesQnnAndReopensFromTheCompiledCache() {
+        val cache = File("codeCache")
+        val models = listOf("encoder", "decoder", "joint").associateWith { File("model/${it}_onnx/$it.onnx") }
+        val encoder = tdtGraph("encoder", models, cache, compile = true)
+        assertTrue(encoder.npu)
+        assertEquals(models["encoder"], encoder.file)
+        assertEquals(File(cache, "encoder.onnx"), encoder.saveTo)
+        val runtime = tdtGraph("encoder", models, cache, compile = false)
+        assertTrue(runtime.npu)
+        assertEquals(encoder.saveTo, runtime.file)
+        assertNull(runtime.saveTo)
+        for (part in listOf("decoder", "joint")) {
+            for (compile in listOf(true, false)) {
+                val graph = tdtGraph(part, models, cache, compile)
+                assertFalse(graph.npu)
+                assertNull(graph.saveTo)
+                assertEquals(models[part], graph.file)
+            }
+        }
+    }
+
     @Test fun streamingWindowsAlwaysFitAtStopAndPreserveContinuousAudio() {
         val audio = StreamingPcm(true, earlyPauses = true, npu = true)
         val signal = ShortArray(640) { 1234 }

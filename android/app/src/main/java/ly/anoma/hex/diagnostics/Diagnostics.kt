@@ -564,7 +564,7 @@ private fun schedLine(parts: Map<String, String>) = parts.entries.joinToString("
 internal fun ranOn(ran: RanOn) = when (ran) {
     RanOn.Standard -> "standard dictation"
     RanOn.Faster -> "faster English dictation"
-    RanOn.Npu -> "Parakeet TDT 0.6B v3 on Hexagon NPU"
+    RanOn.Npu -> "Parakeet TDT 0.6B v3 on Hexagon NPU (encoder) and CPU (decoding)"
     RanOn.NoFile -> "standard dictation, as faster English dictation's download is missing or failed its check"
     RanOn.LowMemory -> "standard dictation, as the phone was low on memory for faster English dictation"
     RanOn.LoadFailed -> "standard dictation, as faster English dictation's model didn't load"

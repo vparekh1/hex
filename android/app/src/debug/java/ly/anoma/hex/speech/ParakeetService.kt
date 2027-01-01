@@ -59,6 +59,17 @@ internal fun tdtFiles(dir: File): Map<String, File> {
     }
 }
 
+/** Only the encoder has a QNN context. The small per-token graphs must
+ * always open beside their original external weights, including on a warm start. */
+internal data class TdtGraph(val file: File, val npu: Boolean, val saveTo: File? = null)
+
+internal fun tdtGraph(part: String, graphs: Map<String, File>, cache: File, compile: Boolean): TdtGraph {
+    val original = graphs.getValue(part)
+    if (part != "encoder") return TdtGraph(original, npu = false)
+    val cached = File(cache, "encoder.onnx")
+    return if (compile) TdtGraph(original, npu = true, saveTo = cached) else TdtGraph(cached, npu = true)
+}
+
 /** Binder and QNN native state never share the keyboard process. All graph operations
  * are serialized, including release. Only the probe is allowed to compile a new graph. */
 internal class ParakeetService : Service() {
@@ -70,10 +81,10 @@ internal class ParakeetService : Service() {
 
     private var engine: ParakeetTdt? = null
 
-    private fun open(probe: Boolean, progress: (String) -> Unit): ParakeetTdt {
+    private fun open(compileEncoder: Boolean, progress: (String) -> Unit): ParakeetTdt {
         val dir = tdtDirectory(this)
         val cache = tdtCache(this)
-        if (probe) {
+        if (compileEncoder) {
             if (!dir.isDirectory) {
                 progress("Verifying download")
                 val archive = checkNotNull(NpuSpeech.store.verified(this))
@@ -89,28 +100,38 @@ internal class ParakeetService : Service() {
         val env = OrtEnvironment.getEnvironment()
         env.setTelemetry(false)
         val tokens = assets.open("parakeet.tokens").bufferedReader().use { tdtVocabulary(it.readLines()) }
-        return ParakeetTdt(env, tokens) { part ->
-            val cached = File(cache, "$part.onnx")
-            val path = if (probe) graphs.getValue(part) else cached
-            progress(if (probe) "Compiling $part" else "Opening $part")
-            check(path.isFile)
-            OrtSession.SessionOptions().use { options ->
+        fun session(part: String, compile: Boolean): OrtSession {
+            val graph = tdtGraph(part, graphs, cache, compile)
+            progress(when {
+                !graph.npu -> "Opening CPU $part"
+                compile -> "Compiling NPU encoder"
+                else -> "Opening NPU encoder"
+            })
+            check(graph.file.isFile)
+            if (!graph.npu) return tdtCpuSession(env, graph.file)
+
+            return OrtSession.SessionOptions().use { options ->
                 options.setIntraOpNumThreads(1)
                 options.setInterOpNumThreads(1)
+                // Never report NPU success for an encoder silently partitioned onto CPU.
                 options.addConfigEntry("session.disable_cpu_ep_fallback", "1")
-                if (probe) {
+                graph.saveTo?.let {
                     options.addConfigEntry("ep.context_enable", "1")
                     options.addConfigEntry("ep.context_embed_mode", "0")
-                    options.addConfigEntry("ep.context_file_path", cached.absolutePath)
+                    options.addConfigEntry("ep.context_file_path", it.absolutePath)
                 }
                 options.addQnn(mapOf(
                     "backend_path" to "$libs/libQnnHtp.so",
                     "enable_htp_fp16_precision" to "1",
                     "htp_performance_mode" to "high_performance"
                 ))
-                env.createSession(path.absolutePath, options)
+                env.createSession(graph.file.absolutePath, options)
             }
         }
+        // Reopen the serialized context before checking speech. The probe must use
+        // exactly the same sessions as a dictation after a service restart.
+        if (compileEncoder) session("encoder", compile = true).close()
+        return ParakeetTdt(env, tokens) { session(it, compile = false) }
     }
 
     private fun release() {
@@ -138,20 +159,22 @@ internal class ParakeetService : Service() {
                 send(TDT_PROGRESS, note)
             }
             try {
-                if (command == PROBE_TDT) {
-                    release()
-                    // Reopen the cache and validate the exact path future dictations will use.
-                    if (!data.getBoolean("reuse")) open(true, ::progress).close()
-                }
-                val model = engine ?: open(false, ::progress).also { engine = it }
+                if (command == PROBE_TDT) release()
+                val compile = command == PROBE_TDT && !data.getBoolean("reuse")
+                val model = engine ?: open(compile, ::progress).also { engine = it }
                 when (command) {
                     WARM_TDT -> send(1, "Ready")
                     PROBE_TDT -> {
                         progress("Checking speech")
                         val clip = assets.open("speed-test.wav").use { checkNotNull(wavSamples(it.readBytes())) }
                         val start = SystemClock.elapsedRealtime()
-                        check(passesParakeetProbe(model.transcribe(clip)))
-                        send(1, "11 s test clip transcribed in ${SystemClock.elapsedRealtime() - start} ms. Excludes cleanup.")
+                        var encoded = start
+                        val transcript = model.transcribe(clip, encodedAt = { encoded = SystemClock.elapsedRealtime() })
+                        val end = SystemClock.elapsedRealtime()
+                        progress("Verifying test transcript")
+                        check(passesParakeetProbe(transcript))
+                        send(1, "11 s clip in ${end - start} ms. Audio preparation and NPU encoder ${encoded - start} ms, " +
+                            "CPU decoding ${end - encoded} ms. Excludes loading and cleanup.")
                     }
                     RUN_TDT -> {
                         progress("Transcribing")
