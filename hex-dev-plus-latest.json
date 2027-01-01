@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.9",
+  "version": "0.2.4-dev-plus.10",
   "source": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
   "previous": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
-  "plus": "42aba3632ab177a5df8f011de0f0fc7ea1fe112c",
-  "previous_plus": "f727c524f2982be4bd4e85c68e1240ee9a5bd6f3",
-  "inputs": "2cfbc6e56d0800d73771ec4ac4474a78bf621144485f50d15463555c69b3c6be",
-  "previous_inputs": "0376d8e18d674478e671b8d34e12c29188371a73c04f6da5bf6219053891f92c",
-  "run_id": 53087722276,
-  "nightly_number": 11,
-  "run_number": 9,
-  "artifact_id": 18381341867,
-  "version_code": 14,
+  "plus": "407bc80fbc682744e45879d640ef51d2421dda90",
+  "previous_plus": "42aba3632ab177a5df8f011de0f0fc7ea1fe112c",
+  "inputs": "2d6b225ceb9e68e6402a9e7b2c1ec50a58a2c35bb6595bbd90d4e6a9ea9a2b7a",
+  "previous_inputs": "2cfbc6e56d0800d73771ec4ac4474a78bf621144485f50d15463555c69b3c6be",
+  "run_id": 53089313764,
+  "nightly_number": 12,
+  "run_number": 10,
+  "artifact_id": 18381912075,
+  "version_code": 15,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53087722276/artifacts/18381341867",
-  "sha256": "079d1680bf2a9c446d10b0b6b0f44abb14dd3ce77425aae25289f9b13e0cb009",
-  "created_at": "2027-01-01T04:34:16Z",
-  "expires_at": "2027-01-15T04:34:14Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53089313764/artifacts/18381912075",
+  "sha256": "ad8e6230a8c0f98826b9c98e6336f79ef7c93856b58284c046d6379dfec2d1a6",
+  "created_at": "2027-01-01T04:50:18Z",
+  "expires_at": "2027-01-15T04:50:15Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "42aba3632ab177a5df8f011de0f0fc7ea1fe112c",
-      "title": "Stream 30-minute dictation, benchmark Rambler on CPU, retry Adreno pipelines and download signed Dev Plus updates"
+      "commit": "407bc80fbc682744e45879d640ef51d2421dda90",
+      "title": "Tune English swipe context strength and offer opt-in contact names after person cues"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-14-18381341867/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-15-18381912075/Hex-Dev-Plus.apk"
 }
