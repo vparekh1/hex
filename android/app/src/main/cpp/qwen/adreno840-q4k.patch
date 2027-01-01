@@ -1,0 +1,16 @@
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -10082,6 +10082,13 @@
+     if (dst->ne[1] != 1 && (dst->ne[1] > ggml_vk_mul_mat_vec_max_cols(device) || src1->ne[2] != 1 || src1->ne[3] != 1)) {
+         return false;
+     }
++
++    // Adreno 840 rejects mul_mat_vec_q4_k_f32_f32 with VK_ERROR_UNKNOWN.
++    // Select the ordinary Vulkan matmul path before planning any vector fusion.
++    if (src0->type == GGML_TYPE_Q4_K && hexvk::stats.adreno840) {
++        hexvk::stats.q4kMatmul = true;
++        return false;
++    }
+
+     if (dst->ne[1] > 1 && allow_native_fp8 && device->architecture == AMD_RDNA4 &&
+         device->coopmat_fp8_support && src0->type == GGML_TYPE_F8_E4M3 && ggml_vk_get_fp8_quantization(device, dst).pipeline) {

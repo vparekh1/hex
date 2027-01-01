@@ -176,6 +176,7 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         static ggml_backend_dev_t devices[] = { gpu, nullptr };
         const std::string device = ggml_backend_dev_description(gpu);
         adreno840 = device.find("Adreno") != std::string::npos && device.find("840") != std::string::npos;
+        hexvk::stats.adreno840 = adreno840;
         params.devices = devices;
         params.split_mode = LLAMA_SPLIT_MODE_NONE;
         params.n_gpu_layers = -1;
@@ -227,6 +228,7 @@ Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteA
     s.error = nullptr;
     s.pipelineError("", 0);
     s.retries = 0;
+    s.q4kMatmul = false;
     s.compiled = s.hits = s.writes = 0;
     s.phase = "Starting Vulkan";
 }
@@ -240,6 +242,7 @@ Java_ly_anoma_hex_speech_QwenNative_vulkanStatus(JNIEnv *env, jobject) {
     const auto failure = s.pipelineFailure();
     if (!failure.empty()) phase = failure;
     if (s.retries) phase += ". Compatibility retries " + std::to_string(s.retries.load());
+    if (s.q4kMatmul) phase += ". Adreno 840 Q4_K matmul";
     phase += ". Shaders compiled " + std::to_string(s.compiled.load()) +
              ", reused " + std::to_string(s.hits.load()) + ", saved " + std::to_string(s.writes.load());
     return env->NewStringUTF(phase.c_str());

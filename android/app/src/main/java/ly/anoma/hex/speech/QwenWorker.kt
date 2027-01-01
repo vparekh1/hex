@@ -24,7 +24,7 @@ internal object QwenWorker {
     val backend = MutableStateFlow<Backend?>(null)
     val testStatus = MutableStateFlow("")
     private var gpu: VulkanConnection? = null
-    private val identity get() = "llama-1.3.0-q4-v3/" + android.os.Build.FINGERPRINT
+    private val identity get() = "llama-1.3.0-q4-v4/" + android.os.Build.FINGERPRINT
     private fun prefs(app: Context) = app.getSharedPreferences("qwen-vulkan", Context.MODE_PRIVATE)
 
     @Synchronized fun current(app: Context): Backend = backend.value ?: Backend(
@@ -143,7 +143,8 @@ internal object QwenWorker {
                 if (backend.value !== testing) release()
                 else if (issue == null && QwenModel.installed(app)) {
                     val counts = gpu?.stage?.substringAfter("Shaders ", "").orEmpty()
-                    select(app, true, "Both samples passed in ${seconds}s." + if (counts.isEmpty()) "" else " Shaders $counts.")
+                    val path = if (gpu?.stage?.contains("Adreno 840 Q4_K matmul") == true) " Adreno 840 Q4_K matmul." else ""
+                    select(app, true, "Both samples passed in ${seconds}s.$path" + if (counts.isEmpty()) "" else " Shaders $counts.")
                     refreshExpiry()
                 } else {
                     release()

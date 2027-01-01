@@ -46,6 +46,10 @@ if(HEX_VULKAN)
         execute_process(COMMAND "${PATCH_PROGRAM}" -p1 -F0 -t -N -i "${CMAKE_CURRENT_SOURCE_DIR}/shader-cache.patch"
             WORKING_DIRECTORY "${llama_cpp_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
     endif()
+    if(NOT backend MATCHES "hexvk::stats.q4kMatmul")
+        execute_process(COMMAND "${PATCH_PROGRAM}" -p1 -F0 -t -N -i "${CMAKE_CURRENT_SOURCE_DIR}/adreno840-q4k.patch"
+            WORKING_DIRECTORY "${llama_cpp_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
     target_include_directories(ggml-vulkan PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 add_library(hexqwen SHARED hexqwen.cpp)
