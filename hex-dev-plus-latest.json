@@ -1,27 +1,27 @@
 {
-  "version": "0.2.4-dev-plus.6",
-  "source": "256f9a2f06dc97c67f489e36769eea037509068e",
+  "version": "0.2.4-dev-plus.7",
+  "source": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
   "previous": "256f9a2f06dc97c67f489e36769eea037509068e",
-  "plus": "6ac22866a358fc3c1e76913160b2ef51953de609",
-  "previous_plus": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
-  "inputs": "c0572cac1575cbec6336ca849120904c72991b45840b49a920d4727ad2a71a9a",
-  "previous_inputs": "c9f0f79c5a65c788ea3c3d978c28d43abd9755843615514e13a20797255af345",
-  "run_id": 53070199887,
-  "nightly_number": 8,
-  "run_number": 6,
-  "artifact_id": 18374760619,
-  "version_code": 11,
+  "plus": "40d1c74fb4a8a38126d163d1e3fc0b7ae309b4b5",
+  "previous_plus": "6ac22866a358fc3c1e76913160b2ef51953de609",
+  "inputs": "f27dc0156fea3a79f84f116b67d6914dc9f9502161b895128975a5f966b69f3c",
+  "previous_inputs": "c0572cac1575cbec6336ca849120904c72991b45840b49a920d4727ad2a71a9a",
+  "run_id": 53075779386,
+  "nightly_number": 9,
+  "run_number": 7,
+  "artifact_id": 18376498390,
+  "version_code": 12,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53070199887/artifacts/18374760619",
-  "sha256": "42fb894826217b47408a35397ef87f3e26dd91ea238d1b298bb1d4ba9b3086be",
-  "created_at": "2027-01-01T01:52:07Z",
-  "expires_at": "2027-01-15T01:52:04Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53075779386/artifacts/18376498390",
+  "sha256": "d485f04da572a03dbaca287968253582e1031911e568c1700c2118746b9b7ec6",
+  "created_at": "2027-01-01T02:46:07Z",
+  "expires_at": "2027-01-15T02:46:04Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "6ac22866a358fc3c1e76913160b2ef51953de609",
-      "title": "Accelerate English HexTypingLM scoring on SM8850 and add a phone benchmark"
+      "commit": "40d1c74fb4a8a38126d163d1e3fc0b7ae309b4b5",
+      "title": "Cache Qwen Vulkan shaders and diagnose probes, tune English scoring and check Dev Plus updates"
     }
   ]
 }
