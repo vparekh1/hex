@@ -1,7 +1,6 @@
 package ly.anoma.hex.speech
 
 import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -18,12 +17,8 @@ fun main(args: Array<String>) {
     buffer.get(pcm)
     ParakeetTdt(env, pieces) { part ->
         val model = root.walkTopDown().single { it.name == "$part.onnx" && it.isFile }
-        OrtSession.SessionOptions().use {
-            it.setIntraOpNumThreads(2)
-            it.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
-            env.createSession(model.absolutePath, it).also { graph ->
-                println("::notice::Parakeet $part ${graph.inputInfo.values} -> ${graph.outputInfo.values}")
-            }
+        tdtCpuSession(env, model).also { graph ->
+            println("::notice::Parakeet $part ${graph.inputInfo.values} -> ${graph.outputInfo.values}")
         }
     }.use {
         val result = try {

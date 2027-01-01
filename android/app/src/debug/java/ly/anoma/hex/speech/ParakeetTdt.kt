@@ -4,6 +4,7 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import java.io.Closeable
+import java.io.File
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 
@@ -44,8 +45,18 @@ internal fun passesParakeetProbe(text: String): Boolean {
         words.substringAfter("for you", "").contains("what you can do for your country")
 }
 
-/** The three static exports from Qualcomm AI Hub Models 0.70.0. No implicit
- * CPU partitions. The caller retries the original PCM on the smaller engine. */
+/** The decoder LSTM and joint head run many small steps per section. Keep them
+ * on the CPU with the same graph settings used for the host transcription check. */
+internal fun tdtCpuSession(env: OrtEnvironment, file: File): OrtSession =
+    OrtSession.SessionOptions().use {
+        it.setIntraOpNumThreads(2)
+        it.setInterOpNumThreads(1)
+        it.addConfigEntry("session.intra_op.allow_spinning", "0")
+        it.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+        env.createSession(file.absolutePath, it)
+    }
+
+/** The three static exports from Qualcomm AI Hub Models 0.70.0. */
 internal class ParakeetTdt(
     private val env: OrtEnvironment,
     private val pieces: List<String>,
@@ -89,7 +100,7 @@ internal class ParakeetTdt(
         check(output[0].isFinite()) { "Nonfinite $name (${output.count { !it.isFinite() }} invalid values)" }
     }
 
-    fun transcribe(pcm: ShortArray, hints: List<String> = emptyList()): String {
+    fun transcribe(pcm: ShortArray, hints: List<String> = emptyList(), encodedAt: (() -> Unit)? = null): String {
         val count = pcm.size / 160
         val encoded = FloatArray(165 * 640)
         tensor(features.extract(pcm), 1, 1320, 128).use { input ->
@@ -101,6 +112,7 @@ internal class ParakeetTdt(
                 }
             }
         }
+        encodedAt?.invoke()
         val hidden = FloatArray(1280)
         val cell = FloatArray(1280)
         val prediction = FloatArray(640)
