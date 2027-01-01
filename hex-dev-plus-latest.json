@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.17",
-  "source": "dd308a1fae9b7b6417a87323ec1ebfff470d421c",
-  "previous": "746107d2b220527e7a74e929fe2705e8a614b5f8",
-  "plus": "dfcf37b3ca269f6af0d4856920d65fffcce3e537",
-  "previous_plus": "b7444364b8caefcb7b196baf4e75378ff147d6d8",
-  "inputs": "17c003a99b61458d0f0a19eccf9d0c8916a809ddcf6a9c581d24dab36a0e807a",
-  "previous_inputs": "3b650791e291a4379108ea0e26e7f69a9721615643a30ebff084d81dfdb55f10",
-  "run_id": 53107649394,
-  "nightly_number": 20,
-  "run_number": 17,
-  "artifact_id": 18389722586,
-  "version_code": 22,
+  "version": "0.2.4-dev-plus.18",
+  "source": "62086902ed69b5a988019e0e3525c5b702187c2e",
+  "previous": "dd308a1fae9b7b6417a87323ec1ebfff470d421c",
+  "plus": "8fdc851666917de06f98886fa2c8727d46b4cc15",
+  "previous_plus": "dfcf37b3ca269f6af0d4856920d65fffcce3e537",
+  "inputs": "1ad5f46ba3715e9263dfed87d8aec7d90ff6b2b37cfbffdee44d4ac91ea44ac4",
+  "previous_inputs": "17c003a99b61458d0f0a19eccf9d0c8916a809ddcf6a9c581d24dab36a0e807a",
+  "run_id": 53139948978,
+  "nightly_number": 21,
+  "run_number": 18,
+  "artifact_id": 18402472492,
+  "version_code": 23,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53107649394/artifacts/18389722586",
-  "sha256": "b6c0526c0f2f113f88f9a616297b894c1be8df247b3e5abb6d0fd5bdd09aed65",
-  "created_at": "2027-01-01T08:02:52Z",
-  "expires_at": "2027-01-15T08:02:48Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53139948978/artifacts/18402472492",
+  "sha256": "19ceb6bcdf3a8fdce7608dc1a5f9a8823dfeafedfcc98ebabb569a3c6495a596",
+  "created_at": "2027-01-01T13:01:50Z",
+  "expires_at": "2027-01-15T13:01:45Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "dfcf37b3ca269f6af0d4856920d65fffcce3e537",
-      "title": "Offer copied images and recent screenshots in Hex, and simplify Dictation controls"
+      "commit": "8fdc851666917de06f98886fa2c8727d46b4cc15",
+      "title": "Save new screenshots to private clipboard history with independent opt-in and expiry"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-22-18389722586/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-23-18402472492/Hex-Dev-Plus.apk"
 }
