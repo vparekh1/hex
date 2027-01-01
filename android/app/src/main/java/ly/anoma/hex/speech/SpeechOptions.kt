@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Resources
 import android.os.Build
 import java.util.Locale
+import ly.anoma.hex.typing.TypingVoiceHints
 
 internal enum class Style { Polished, Casual, Notes, Verbatim }
 /** A keyboard layout's language: its keys, accents and typing model. Dictation languages are
@@ -154,7 +155,8 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    /** Labs › Dictation › Words in the field: terms read from the field as this dictation
                                     * started ([FieldWords]), hints for it alone and never forced spellings. */
                                    val fieldHints: List<String> = emptyList(),
-                                   val cleanupMode: CleanupMode = CleanupMode.Smart) {
+                                   val cleanupMode: CleanupMode = CleanupMode.Smart,
+                                   val typingHints: TypingVoiceHints? = null) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -167,6 +169,15 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
         if (translate || fieldHints.isEmpty()) return base
         val seen = base.mapTo(HashSet()) { it.lowercase() }
         return base + fieldHints.filter { seen.add(it.lowercase()) }
+    }
+    val acceptsTypingHints get() = !translate && spoken == DictationLanguage.English &&
+        languages.singleOrNull() == DictationLanguage.English
+
+    // Only ASR reads these additions. Formatting, cleanup and the user's
+    // replacement table keep exactly their existing inputs.
+    val decoderHints: List<String> get() {
+        val base = recognitionHints
+        return if (acceptsTypingHints) typingHints?.appendTo(base) ?: base else base
     }
     /** These options with the terms Words in the field read; a translated dictation hints none of them. */
     fun withFieldHints(terms: List<String>) = if (translate) this else copy(fieldHints = terms)

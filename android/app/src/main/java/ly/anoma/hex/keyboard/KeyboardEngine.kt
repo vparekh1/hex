@@ -430,6 +430,8 @@ internal class KeyboardEngine(
         if (word?.token?.let(::removableWord) == entry) kept.drop()
     }
 
+    fun englishPersonalWords() = models["en"]?.personal
+
     /** Android's personal dictionary changed: every loaded language reads it again, off the main thread. */
     fun personalWordsChanged() { for (decoder in models.values) loadPersonal(decoder) }
     private fun loadPersonal(decoder: SpatialDecoder) {

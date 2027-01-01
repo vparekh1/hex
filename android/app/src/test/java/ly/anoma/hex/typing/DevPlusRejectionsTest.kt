@@ -68,6 +68,36 @@ class DevPlusRejectionsTest {
         assertTrue(data.values.none { it is String })
     }
 
+    @Test fun voiceHintsDoNotRewriteTextAndSwitchOffImmediately() {
+        val direct = Executor { it.run() }
+        val journal = TypingJournal(prefs, direct) { secret }
+        journal.enabled = true
+        repeat(2) { journal.record("krishma", "krishna") }
+        val model = TypingModel.file(java.io.File("src/main/assets/typing/en.hextm"), "en")
+        val personal = PersonalWords(model, listOf("Cloudflare", "ImportedOnly"), mapOf("addr" to "My Address"),
+            mapOf("cloudflare" to DictionaryEntry(87, "Cloudflare", "en_US")))
+        var enabled = false
+        var reads = 0
+        val hints = TypingVoiceHints({ enabled }, { journal.enabled })
+        fun capture() = hints.load(direct, journal, { reads++; personal }) { _, _ -> false }
+        capture()
+        assertEquals(0, reads)
+        enabled = true
+        capture()
+        val options = ly.anoma.hex.speech.SpeechOptions(ly.anoma.hex.speech.Style.Polished,
+            ly.anoma.hex.speech.DictationLanguage.English, true, false,
+            vocabulary = listOf("Hex"), fieldHints = listOf("Acme"), typingHints = hints)
+        assertEquals(listOf("Hex", "Acme", "krishna", "Cloudflare"), options.decoderHints)
+        assertEquals(listOf("Hex", "Acme"), options.recognitionHints)
+        assertEquals(listOf("Hex"), options.vocabulary)
+        assertTrue(options.replacements.isEmpty())
+        assertEquals(listOf("Hex"), options.copy(translate = true).decoderHints)
+        journal.enabled = false
+        assertEquals(listOf("Hex", "Acme", "Cloudflare"), options.decoderHints)
+        enabled = false
+        assertEquals(options.recognitionHints, options.decoderHints)
+    }
+
     @Test fun oldCountsAreVisibleAndRestorableWithoutAnySpellings() {
         store.undo("en", "Jrllo", "Hello")
         assertEquals(1, store.entries().single().count)

@@ -626,6 +626,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     }
                                 }
                                 Rule()
+                                if (BuildConfig.DEBUG) {
+                                    Toggle("Use typing hints for dictation",
+                                        "Give English voice recognition up to 16 on-device hints from your Android personal dictionary and repeated fixes in the typing journal. No automatic replacements.",
+                                        typing.voiceHints, noteLines = Int.MAX_VALUE) { typing.voiceHints = it }
+                                    Rule()
+                                }
                                 // Labs › Words in the field: off, the keyboard reads nothing from the field for hints.
                                 Toggle(stringResource(R.string.field_words), stringResource(R.string.field_words_detail),
                                     fieldWords, noteLines = Int.MAX_VALUE) { speech.fieldWords = it }

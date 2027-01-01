@@ -29,6 +29,9 @@ internal class PersonalWords @JvmOverloads constructor(
         return stored[key]?.takeIf { key in lookup }
     }
 
+    // Ordinary Android rows only. No shortcut expansions, imported lists or contacts.
+    fun voiceWords() = TypingVoiceHints.dictionary(stored.values)
+
     private val codes: Array<ByteArray>
     private val texts: Array<String>
     private val lowers: Array<String>

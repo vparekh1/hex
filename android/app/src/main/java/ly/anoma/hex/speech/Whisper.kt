@@ -140,10 +140,11 @@ internal object SpeechModel {
     @Synchronized fun decode(app: Context, pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Decoded {
         val before = opened
         decodeAt = 0L; decodeCpu = -1L; whisperRan = false
+        val hints = options.decoderHints
         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
-            english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, options.recognitionHints, job) },
+            english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, hints, job, options.recognitionHints) },
             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
-                whisperPrompt(options.recognitionHints), job) })
+                whisperPrompt(hints), job) })
         val ended = System.nanoTime()
         val started = if (decodeAt != 0L) decodeAt else ended
         val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
@@ -164,7 +165,8 @@ internal object SpeechModel {
         return LanguageChoice(candidates, chosen, candidates.indices.map { made[2 + it] / 1e6 }, made[1])
     }
 
-    private fun decodeEnglish(app: Context, pcm: ShortArray, count: Int, vocabulary: List<String>, job: Long): EnglishResult {
+    private fun decodeEnglish(app: Context, pcm: ShortArray, count: Int, vocabulary: List<String>, job: Long,
+                              numberTerms: List<String> = vocabulary): EnglishResult {
         decodeStarts()
         return Parakeet.decode(english, pcm, count, vocabulary.takeIf { it.isNotEmpty() }?.toTypedArray(), job)
             ?.decodeToString()?.let { decoded ->
@@ -177,7 +179,7 @@ internal object SpeechModel {
                 }
             }?.let { text ->
                 try {
-                    SpokenNumbers.digits(text, vocabulary)
+                    SpokenNumbers.digits(text, numberTerms)
                 } catch (e: Exception) {
                     Log.w("HexSpeech", "numbers as digits skipped: ${e.javaClass.simpleName}")
                     text
