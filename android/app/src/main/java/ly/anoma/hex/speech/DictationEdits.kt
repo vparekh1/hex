@@ -118,6 +118,23 @@ internal object DictationEdits {
     const val maxWords = 400
     const val maxPairWords = 3
 
+    private val numberWords = listOf("zero", "one", "two", "three", "four", "five", "six", "seven",
+        "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",
+        "seventeen", "eighteen", "nineteen", "twenty")
+    private val compact = Regex("[a-zA-Z]{1,8}[0-9]{1,3}")
+
+    /** A manually joined model or product code must have the same letters
+     * and number. Never promote an arbitrary phrase or number substitution. */
+    fun compactCode(spoken: String, typed: String): Boolean {
+        if (!compact.matches(typed)) return false
+        val letters = typed.takeWhile(Char::isLetter)
+        if (!spoken.substringBefore(' ').equals(letters, ignoreCase = true)) return false
+        val number = spoken.substringAfter(' ', "").lowercase(Locale.ROOT)
+        val digits = typed.drop(letters.length)
+        val value = digits.toInt()
+        return number == digits || (value.toString() == digits && numberWords.getOrNull(value) == number)
+    }
+
     /** iPhone Hex's DictationEditClassifier: kept, edited with plausible word pairs, rewritten, deleted or
      * undone. Null when there is nothing to judge (no words, or far too long). */
     fun classify(heard: String?, inserted: String, final: String, undone: Boolean = false): DictationEdit? {
@@ -140,7 +157,13 @@ internal object DictationEdits {
                 keptHeard = HeardAlignment(heardWords, insertedWords).keptRuns(hunks, ins.size))
 
         val changed = hunks.sumOf { maxOf(it.oldCount, it.newCount) }
-        if (changed > maxOf(1, ins.size / 2))
+        // A two-word dictation like "S one" can be entirely replaced by
+        // one spelling edit. Allow the reverse edit so it can retire a fix.
+        if (changed > maxOf(1, ins.size / 2) && !hunks.all { hunk ->
+                val from = hunk.old.joinToString(" ") { insertedWords[it] }
+                val to = hunk.new.joinToString(" ") { finalWords[it].text }
+                compactCode(from, to) || compactCode(to, from)
+            })
             return DictationEdit(DictationOutcome.Rewritten, wordCount = ins.size, changedWords = changed)
 
         val alignment = HeardAlignment(heardWords, insertedWords)
@@ -150,14 +173,16 @@ internal object DictationEdits {
             if (hunk.old.isEmpty() || hunk.new.isEmpty() || hunk.oldCount > maxPairWords || hunk.newCount > maxPairWords) continue
             val insertedText = insertedWords.subList(hunk.old.first, hunk.old.last + 1).joinToString(" ")
             var meantText = finalWords.subList(hunk.new.first, hunk.new.last + 1).joinToString(" ") { it.text }
-            val heardText = alignment.heard(hunk.old) ?: insertedText
-            // Alignment can fold a long spoken number ("one hundred and twenty five") onto one word ("125"):
-            // a fix never carries more than three words a side.
+            val code = compactCode(insertedText, meantText)
+            // Cleanup itself can expand a correct "S1" into "S one".
+            // Learn the visible mistake in that case, not "S1" → "S1".
+            val heardText = if (code) insertedText else alignment.heard(hunk.old) ?: insertedText
             if (DictationText.words(heardText).size > maxPairWords || DictationText.words(meantText).size > maxPairWords) continue
-            if (!plausible(insertedText, meantText) && !plausible(heardText, meantText)) continue
+            if (!code && !compactCode(meantText, insertedText) &&
+                !plausible(insertedText, meantText) && !plausible(heardText, meantText)) continue
             val sentenceStart = if (hunk.new.first == 0) startsSentence
                 else startsSentence(finalWords[hunk.new.first], final)
-            meantText = sentenceCapital(meantText, sentenceStart)
+            if (!code) meantText = sentenceCapital(meantText, sentenceStart)
             if (meantText == insertedText) continue
             pairs += DictationEditPair(heardText, insertedText, meantText)
         }

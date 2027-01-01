@@ -105,6 +105,38 @@ class DictationLearningTest {
         assertTrue(DictationFixes.learned(listOf(record("cloud", "Claude", count = 3), record("cloud", "crowd"))).isEmpty())
     }
 
+    @Test fun compactProductSpellingSurvivesTheNextCleanupAndCanBeReversed() {
+        val edit = DictationEdits.classify("Try S1 today", "Try S one today.", "Try S1 today.")!!
+        val records = DictationFixes.merge(emptyList(), edit, 1)
+        val fixes = DictationFixes.learned(records)
+        assertEquals("S1", fixes.single().meant)
+        val options = SpeechOptions(Style.Polished, DictationLanguage.English, true, false,
+            fixes = fixes, learnFixes = true, vocabulary = DictationFixes.spellings(fixes))
+        assertEquals("Try S1 today.", SpokenText.format("Try S one today", options) { spoken ->
+            assertEquals("Try S1 today", spoken)
+            "Try S one today."
+        })
+        assertEquals("Try S one today.", SpokenText.format("Try S one today", options.copy(translate = true)))
+        val manual = options.copy(replacements = listOf(WordReplacement("S one", "Alpha")))
+        assertEquals("Try Alpha today.", SpokenText.format("Try S one today", manual))
+        val reverse = DictationEdits.classify("S one", "S1", "S one")!!
+        assertTrue(DictationFixes.learned(DictationFixes.merge(records, reverse, 2)).isEmpty())
+    }
+
+    @Test fun instantLearningRequiresMatchingLettersAndValue() {
+        for ((heard, meant) in listOf("GPT four" to "GPT4", "X 9" to "X9", "A zero" to "A0", "S one" to "S1")) {
+            val edit = DictationEdits.classify(heard, heard, meant)!!
+            val learned = DictationFixes.learned(DictationFixes.merge(emptyList(), edit, 1))
+            assertEquals(meant, learned.single().meant)
+            assertEquals(meant, DictationFixes.apply(learned, heard.lowercase()))
+        }
+        for ((heard, meant) in listOf("S one" to "S2", "S one" to "T1", "one" to "1",
+            "X one" to "X01", "four hundred" to "400", "S one" to "S one")) {
+            val edit = DictationEdits.classify(heard, heard, meant)!!
+            assertTrue(DictationFixes.learned(DictationFixes.merge(emptyList(), edit, 1)).isEmpty())
+        }
+    }
+
     @Test fun anUntouchedDictationContradictsAFixThatWouldHaveChangedIt() {
         val fix = DictationEdits.classify("see you there", "See you there.", "See you their.")!!
         assertEquals(listOf(pair("there", "there", "their")), fix.pairs)

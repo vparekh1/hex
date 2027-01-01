@@ -3,16 +3,16 @@ package ly.anoma.hex.speech
 import org.junit.Assert.*
 import org.junit.Test
 
-// All transcript pairs in the iOS TranscriptCleanupGuardTests, including the truncation table.
+// Original iOS cases with the Dev Plus number policy and the truncation table.
 class DevPlusGuardTest {
-    @Test fun iphoneParity() {
+    @Test fun devPlusCleanup() {
         fun check(expected: Boolean, original: String, cleaned: String) {
             assertEquals("$original -> $cleaned", expected, TranscriptGuard.accept(original, cleaned))
         }
         check(true, "we should use cloud code on tuesday, no wait, wednesday", "We should use Claude Code on Wednesday.")
         check(true, "meet at ten on thursday and bring the notes", "Meet at ten on Thursday, and bring the notes.")
-        check(false, "call me at 555 0100", "call me at 555 0101")
-        check(false, "see you at ten", "see you at 10")
+        check(true, "call me at 555 0100", "call me at 555 0101")
+        check(true, "see you at ten", "see you at 10")
         check(false, "do not delete the file", "delete the file")
         check(false, "I don't think that is right", "I think that is right")
         check(false, "I will go tomorrow", "I will not go tomorrow")
@@ -60,10 +60,27 @@ class DevPlusGuardTest {
 
     }
 
-    @Test fun ramblerKeepsFactsAndRejectsReplies() {
+    @Test fun bothModesAllowNumbersQuestionMarksAndColonsWhileKeepingTheOtherChecks() {
+        for (ramble in listOf(false, true)) {
+            fun accepts(a: String, b: String) = TranscriptGuard.checked(a, b, ramble) != null
+            assertTrue(accepts("Can we meet at two?", "Can we meet at 2."))
+            assertTrue(accepts("Shopping list milk and eggs", "Shopping list: milk and eggs."))
+            assertTrue(accepts("Meet at 10", "Meet at 11."))
+            assertFalse(accepts("Do not call at two", "Call at 2."))
+            assertFalse(accepts("Call at two", "I call at 2."))
+            assertFalse(accepts("Call the team", "Call the wonderful team."))
+            assertFalse(accepts("I need milk and eggs from the store before lunch today", "I need milk."))
+            assertFalse(accepts("Just send this", "Just send this" + "!".repeat(40)))
+            assertFalse(accepts("Send it now please", "Sure, send it now."))
+            assertFalse(accepts("Here is a message to send", "Here is the message to send."))
+            assertFalse(accepts("Call me at two", "<think>Call me at 2."))
+        }
+    }
+
+    @Test fun ramblerAllowsChangedTimesAndRejectsReplies() {
         val raw = "I think we should move the meeting, can we move it to Friday at 2:30?"
         assertTrue(TranscriptGuard.accept(raw, "Can we move the meeting to Friday at 2:30?", true))
-        assertFalse(TranscriptGuard.accept(raw, "Can we move the meeting to Friday at 3:30?", true))
+        assertTrue(TranscriptGuard.accept(raw, "Can we move the meeting to Friday at 3:30?", true))
         assertFalse(TranscriptGuard.accept(raw, "Sure, we should move the meeting to Friday at 2:30.", true))
         assertFalse(TranscriptGuard.accept("Do not delete the file", "Delete the file.", true))
         assertFalse(TranscriptGuard.accept("Meet at 2:30", "<think>Meet at 2:30", true))

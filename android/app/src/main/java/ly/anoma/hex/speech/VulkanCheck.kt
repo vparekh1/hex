@@ -23,6 +23,9 @@ internal object VulkanCheck {
         if (run(prefix, true) == null) return "GPU could not prepare a full section"
         val output = run(TranscriptGuard.prompt(sample), false)?.trim()
         if (output.isNullOrEmpty()) return "GPU did not finish a full section"
+        // The fixed hardware probe has a known time even though live S1
+        // rewrites are now free to reformat or change numbers.
+        if ("2:30" !in output) return "Full section changed the fixed test time"
         if (TranscriptGuard.checked(sample, output, true) == null) return "Full section failed validation"
         return null
     }

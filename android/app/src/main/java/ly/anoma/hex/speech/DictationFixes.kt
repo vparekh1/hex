@@ -57,7 +57,8 @@ internal object DictationFixes {
         return out
     }
 
-    /** Fixes seen at least twice, never contradicted, and the only meaning for those heard words. */
+    /** Never contradicted and unambiguous. Exact letter/number joins
+     * take one correction. Other changes need two independent sightings. */
     fun learned(records: List<DictationFix>): List<DictationFix> {
         class Group(val heard: String, var meant: String, var count: Int = 0, var contradictions: Int = 0,
                     var lastAt: Long = 0)
@@ -77,7 +78,8 @@ internal object DictationFixes {
         val meanings = HashMap<String, Int>()
         for (group in groups.values) meanings[group.heard] = (meanings[group.heard] ?: 0) + 1
         return groups.values.mapNotNull { group ->
-            if (group.count < minimumCount || group.contradictions != 0 || meanings[group.heard] != 1) null
+            val required = if (DictationEdits.compactCode(group.heard, group.meant)) 1 else minimumCount
+            if (group.count < required || group.contradictions != 0 || meanings[group.heard] != 1) null
             else DictationFix(group.heard, group.meant, group.count, 0, group.lastAt)
         }
     }

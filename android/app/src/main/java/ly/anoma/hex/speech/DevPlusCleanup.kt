@@ -108,6 +108,7 @@ internal object DevPlusCleanup {
                 }
                 result == null -> note("${mode.name} could not use this rewrite. Kept Smart text.")
                 selected.enabled && !S1Worker.current(app).enabled -> note("${selected.engine.label} unavailable. Used CPU.")
+                boundary?.revised == true -> note("Rambler revised the preceding text.")
                 mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
             result

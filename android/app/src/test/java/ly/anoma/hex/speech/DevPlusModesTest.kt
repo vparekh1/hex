@@ -39,7 +39,7 @@ class DevPlusModesTest {
             "Is the draft ready? Is the draft ready?")) {
             assertEquals(message, TranscriptGuard.checked(message, message, true))
         }
-        assertNull(TranscriptGuard.checked("Can we meet today?", "Can we meet today.", true))
+        assertEquals("Can we meet today.", TranscriptGuard.checked("Can we meet today?", "Can we meet today.", true))
     }
 
     @Test fun migrationOnlyRemovesOldDownloadAndPartial() {

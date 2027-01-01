@@ -5,7 +5,7 @@ import java.util.Locale
 
 /** S1-mini by Superwhisper uses a fixed control line, not free-form commands.
  * Both modes use its prose profile. Rambler removes adjacent repeated sentences
- * only after the model has punctuated them. Keep the iPhone validation rules.
+ * only after the model has punctuated them. Both modes allow number and punctuation changes.
  */
 internal object TranscriptGuard {
     private const val prefix = "<|im_start|>system\nYou are a text normalizer for speech-to-text transcripts. " +
@@ -59,7 +59,6 @@ internal object TranscriptGuard {
     private val markers = listOf("no wait", "wait", "i mean", "actually", "scratch that", "sorry", "rather")
         .map { it.split(' ') }
     private val token = Regex("[\\p{L}\\p{N}][\\p{L}\\p{N}']*")
-    private val numeric = Regex("\\p{N}")
     private val control = Regex("<\\||<\\s*/?think\\s*>|\\u0000", RegexOption.IGNORE_CASE)
     fun reserved(text: String) = control.containsMatchIn(text)
 
@@ -75,10 +74,6 @@ internal object TranscriptGuard {
         w.take(2) == listOf("of", "course") -> "of course"
         w.firstOrNull() == "ok" -> "okay"
         else -> w.firstOrNull()?.takeIf { it in openers }
-    }
-
-    private fun colon(s: String) = s.indices.any { i ->
-        s[i] in ":：" && !(s.getOrNull(i-1)?.isDigit() == true && s.getOrNull(i+1)?.isDigit() == true)
     }
 
     private fun keepsTail(a: List<String>, b: List<String>): Boolean {
@@ -97,10 +92,8 @@ internal object TranscriptGuard {
     fun accept(original: String, cleaned: String, ramble: Boolean = false): Boolean {
         val raw = original.trim()
         val out = cleaned.trim()
-        if (raw.endsWith('?') && !out.endsWith('?')) return false
         if (raw.isEmpty() || out.isEmpty() || reserved(out)) return false
         if (out.codePointCount(0, out.length) > raw.codePointCount(0, raw.length) * 3 / 2 + 16) return false
-        if (numeric.findAll(raw).map { it.value }.toList() != numeric.findAll(out).map { it.value }.toList()) return false
         val x = normalized(raw)
         val y = normalized(out)
         val heard = words(x)
@@ -118,7 +111,6 @@ internal object TranscriptGuard {
         val hearFix = a.first() == "hear" && a.drop(1) == b.drop(1)
         val first = opener(b)
         if (first != null && first != opener(a.dropWhile { it in fillers }) && !(first == "here" && hearFix)) return false
-        if (!colon(x) && colon(y.takeWhile { it !in ".!?;\n\r。！？；" })) return false
         if (preambles.any { it in y && it !in x && !(hearFix && it == "here is the") }) return false
         val shared = bc.entries.sumOf { (t, n) -> minOf(n, ac[t] ?: 0) }
         if (shared * 2 < b.size) return false

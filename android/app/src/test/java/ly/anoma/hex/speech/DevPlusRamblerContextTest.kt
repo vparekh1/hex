@@ -28,6 +28,65 @@ class DevPlusRamblerContextTest {
         }
     }
 
+    @Test fun commaAndRemovedArtificialStopSurviveSectionFormatting() {
+        val prefix = "When the new version is ready please"
+        val raw = "put it in the shared folder."
+        for (period in listOf("", ".")) {
+            val ctx = context()
+            val out = StringBuilder("Previous sentence.")
+            ctx.append(out, prefix, prefix + period, ctx.boundary(prefix))
+            val b = ctx.boundary(raw)
+            val fixed = "When the new version is ready, please $raw"
+            val answer = TranscriptGuard.checked(b.input(raw), fixed, true)!!
+            val tail = b.extract(raw, answer)!!
+            assertEquals(fixed, tail)
+            assertTrue(b.revised)
+            ctx.append(out, raw, SpokenText.style(tail, Style.Polished), b)
+            assertEquals("Previous sentence. $fixed", out.toString())
+        }
+    }
+
+    @Test fun rewriteReplacesOnlyTheSentOverlapEvenWhenTheWordCountChanges() {
+        val ctx = context()
+        val out = StringBuilder()
+        val prior = "Please ask Maya for twenty two copies."
+        ctx.append(out, "Keep this.", "Keep this.", ctx.boundary("Keep this."))
+        ctx.append(out, prior, prior, ctx.boundary(prior))
+        val tagged = "Send them tomorrow?"
+        val b = ctx.boundary(tagged)
+        val rewrite = "Please ask Mya for 22 copies and send them tomorrow."
+        val approved = TranscriptGuard.checked(b.input(tagged), rewrite, true)!!
+        val span = b.extract(tagged, approved)!!
+        assertTrue(b.revised)
+        ctx.append(out, tagged, span, b)
+        assertEquals("Keep this. $rewrite", out.toString())
+    }
+
+    @Test fun overlapInTheMiddleOfASentenceStaysLowercaseAfterStyling() {
+        val ctx = context()
+        val out = StringBuilder()
+        val earlier = "We need " + "a little more time and ".repeat(7) + "two copies"
+        ctx.append(out, earlier, earlier, ctx.boundary(earlier))
+        val b = ctx.boundary("before lunch.")
+        val edited = b.prefix.replace("two copies", "2 copies") + " before lunch."
+        val span = b.extract("before lunch.", edited)!!
+        ctx.append(out, "before lunch.", SpokenText.style(span, Style.Polished), b)
+        assertEquals(earlier.replace("two copies", "2 copies") + " before lunch.", out.toString())
+    }
+
+    @Test fun rejectedFullRewriteDoesNotOverwriteEarlierText() {
+        val ctx = context()
+        val out = StringBuilder()
+        val prior = "Do not send 4 copies."
+        ctx.append(out, prior, prior, ctx.boundary(prior))
+        val b = ctx.boundary("Wait until Friday.")
+        val checked = TranscriptGuard.checked(b.input("Wait until Friday."), "Send four copies. Wait until Friday.", true)
+        assertNull(checked)
+        assertFalse(b.revised)
+        ctx.append(out, "Wait until Friday.", "Wait until Friday.", b)
+        assertEquals("$prior Wait until Friday.", out.toString())
+    }
+
     @Test fun sameSectionRequiresEarlierEvidenceAndRespectsManualSpellings() {
         val ctx = RamblerContext { _,_,_ -> true }
         fun resolve(text: String, words: List<String> = emptyList()) =
@@ -56,15 +115,15 @@ class DevPlusRamblerContextTest {
         assertEquals(twice, ctx.resolve(twice, b, emptyList(), "then"))
     }
 
-    @Test fun boundariesPreserveSentencesProperNamesAndNumbers() {
+    @Test fun boundariesAllowEditsAndRejectMissingNewText() {
         val ctx = context()
         val out = StringBuilder()
         ctx.append(out, "Done.", "Done", ctx.boundary("Done."))
         assertFalse(ctx.boundary("For tomorrow").join)
         val b = ctx.boundary("Send 4 GIFs")
         assertEquals("Done. Send 4 GIFs.", b.input("Send 4 GIFs."))
-        assertNull(b.extract("Send 4 GIFs.", "Finished. Send 4 GIFs."))
-        assertNull(b.extract("Send 4 GIFs.", "Done. Send 5 GIFs."))
+        assertEquals("Finished. Send 4 GIFs.", b.extract("Send 4 GIFs.", "Finished. Send 4 GIFs."))
+        assertEquals("Send 5 GIFs.", b.extract("Send 4 GIFs.", "Done. Send 5 GIFs."))
         assertNull(b.extract("Send 4 GIFs.", "Done. "))
         ctx.append(out, "this is", "This is", ctx.boundary("this is"))
         for (text in listOf("For example", "Forbes", "India", "FOR", "Anderson", "In fact")) {

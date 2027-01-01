@@ -11,7 +11,7 @@ internal val speechPairs = listOf("their" to "there", "than" to "then", "were" t
     "from" to "form").flatMap { (a, b) -> listOf(a to b, b to a) }.toMap()
 
 /** Private to one English keyboard recording, on MicCapture's transcription worker.
- * Only a bounded overlap goes through S1 again. Earlier output is never regenerated. */
+ * Only a bounded overlap goes through S1 again. Only that overlap can be revised. */
 internal class RamblerContext(private val ranker: VoiceRanker) {
     private var previous = ""
     private var unfinished = false
@@ -27,7 +27,7 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
     fun boundary(raw: String): Boundary {
         val join = unfinished && connector.containsMatchIn(raw.trimStart()) &&
             !newSentence.containsMatchIn(raw.trimStart())
-        return Boundary(if (join) previous.removeSuffix(".") else previous, join)
+        return Boundary(previous, join)
     }
 
     /** Called after manual vocabulary and replacements. Only reconsider one
@@ -70,14 +70,9 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         else text
     }
 
-    /** Commit once, after style formatting. Respect explicit punctuation from ASR.
-     * A generated period on an incomplete clause may be removed at a real join. */
+    /** Merge into this recording's private buffer before the single editor insertion. */
     fun append(output: StringBuilder, raw: String, formatted: String, boundary: Boundary) {
-        if (output.isNotEmpty()) {
-            if (boundary.join && output.last() == '.') output.setLength(output.length - 1)
-            output.append(' ')
-        }
-        output.append(boundary.start(formatted))
+        boundary.appendTo(output, formatted)
         val tail = output.takeLast(160).toString().trimEnd()
         val sentence = tail.substringAfterLast('\n').substringAfterLast(". ").substringAfterLast("? ").substringAfterLast("! ")
         previous = if (sentence.length <= 112) sentence else sentence.takeLast(112).substringAfter(' ', "")
@@ -91,23 +86,54 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         }
     }
 
-    class Boundary(val prefix: String, val join: Boolean) {
+    class Boundary(private val prior: String, val join: Boolean) {
+        val prefix = if (join) prior.removeSuffix(".") else prior
+        var revised = false
+            private set
+        private var firstWord = ""
+
         fun start(text: String): String = if (join && connector.containsMatchIn(text))
             text.replaceFirstChar { it.lowercaseChar() } else text
 
         fun input(tagged: String): String = when {
             prefix.isBlank() -> tagged
-            join || prefix.last() in ".!?" -> "$prefix ${start(tagged)}"
+            join || prefix.last() in ".!?,:;" -> "$prefix ${start(tagged)}"
             else -> "$prefix. $tagged"
         }
 
-        /** Refuse to copy context into the new section or apply edits to the
-         * previous one. Validate the new words independently of the prefix. */
+        /** S1Rewrite has already validated the entire response. With an
+         * unchanged prefix, keep the independent checks on the new section.
+         * Otherwise format the entire validated span together, since even
+         * word counts can change (e.g. "twenty two" becomes "22"). */
         fun extract(tagged: String, result: String): String? {
+            revised = false
             if (prefix.isBlank()) return result
             val head = input(tagged).dropLast(tagged.length)
-            if (!result.startsWith(head)) return null
-            return TranscriptGuard.checked(tagged, result.drop(head.length), true)
+            if (result.startsWith(head)) return TranscriptGuard.checked(tagged, result.drop(head.length), true)
+            if (result.isBlank() || result == head.trimEnd()) return null
+            revised = true
+            firstWord = result.substringBefore(' ')
+            return result
+        }
+
+        fun appendTo(output: StringBuilder, formatted: String) {
+            if (revised) {
+                // All work for one recording is serialized. Replace exactly
+                // the suffix sent to the model, never text from the editor.
+                check(output.endsWith(prior))
+                output.setLength(output.length - prior.length)
+                // Polished capitalizes isolated fragments, even when the
+                // 112-character window starts in the middle of a sentence.
+                val restoreLowercase = prior.first().isLowerCase() && firstWord.firstOrNull()?.isLowerCase() == true &&
+                    formatted.substringBefore(' ') == firstWord.replaceFirstChar { it.uppercaseChar() }
+                output.append(if (restoreLowercase) formatted.replaceFirstChar { it.lowercaseChar() } else formatted)
+            } else {
+                if (output.isNotEmpty()) {
+                    if (join && output.last() == '.') output.setLength(output.length - 1)
+                    output.append(' ')
+                }
+                output.append(start(formatted))
+            }
         }
     }
 

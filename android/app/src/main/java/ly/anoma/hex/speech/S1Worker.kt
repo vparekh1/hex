@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
+import ly.anoma.hex.diagnostics.RamblerLengths
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -312,7 +313,11 @@ internal object S1Worker {
         return loaded
     }
 
+    // Live keyboard requests take priority over a long diagnostics run.
+    @Volatile private var liveSession = Any()
+
     fun prepare(app: Context) {
+        liveSession = Any()
         if (benchmark.value == null && !current(app).testing) worker.execute {
             runCatching {
                 val prefix = if (DevPlusCleanup.baseline(app)) null
@@ -340,8 +345,25 @@ internal object S1Worker {
             report = { status.value = it }, accelerator = selected.engine.label)
     }
 
+    // Called on the diagnostics executor. Keep the same backend throughout.
+    // An experimental long prompt timing out must never switch live cleanup to CPU.
+    fun compareRambles(app: Context, progress: (String) -> Unit, cancelled: () -> Boolean): String {
+        val session = liveSession
+        val selected = current(app)
+        if (!S1Model.installed(app)) return "Download S1-mini in Dictation before comparing rambles."
+        if (selected.testing || benchmark.value != null) return "Finish the current S1-mini test first."
+        fun stopped() = cancelled() || liveSession !== session || backend.value !== selected || benchmark.value != null
+        fun pass(prompt: ByteArray, prepare: Boolean) = attempt(app, prompt, selected.enabled, ::stopped, prepare)
+        progress("Warming up S1-mini on ${selected.engine.label}…")
+        val warm = pass(TranscriptGuard.prompt("Please check the date."), false)
+        if (stopped()) throw CancellationException()
+        if (warm.text.isNullOrBlank()) return warm.issue ?: "S1-mini could not finish the warm-up."
+        return RamblerLengths.compare(::stopped, progress, { System.nanoTime() / 1_000_000 }, ::pass)
+            .report(selected.engine.label)
+    }
+
     private fun attempt(app: Context, prompt: ByteArray, vulkan: Boolean,
-                        cancelled: () -> Boolean): S1Rewrite.Attempt {
+                        cancelled: () -> Boolean, prepare: Boolean = false): S1Rewrite.Attempt {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(S1Benchmark.BUDGET_MS.toLong())
         fun remaining() = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
         val engine = if (vulkan) current(app).engine.label else "CPU"
@@ -359,7 +381,7 @@ internal object S1Worker {
                 // covers binding, model load and generation, even without prefill.
                 val remote = accelerator ?: AcceleratorConnection(app, current(app).engine).also { accelerator = it }
                 val result = try {
-                    remote.request(prompt, remaining()) { cancelled() || !current(app).enabled }
+                    remote.request(prompt, remaining(), prepare) { cancelled() || !current(app).enabled }
                         ?.decodeToString(throwOnInvalidSequence = true)
                 } catch (_: java.nio.charset.CharacterCodingException) { null }
                 if (result.isNullOrBlank() || cancelled() || !current(app).enabled || remaining() <= 0) {
@@ -377,7 +399,7 @@ internal object S1Worker {
                 active = token
             }
             try {
-                val result = S1Native.run(prompt, remaining().coerceAtLeast(1).toInt())
+                val result = S1Native.run(prompt, remaining().coerceAtLeast(1).toInt(), prepare)
                     ?.decodeToString(throwOnInvalidSequence = true)
                 S1Rewrite.Attempt(result)
             } finally {

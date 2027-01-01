@@ -15,8 +15,8 @@ internal object SpokenText {
     fun format(raw: String, options: SpeechOptions, tagger: ((String) -> String?)?): String {
         val language = if (options.translate) "en" else options.spoken.code
         // A translated dictation is the model's English: none of this phone's Word replacements or learned fixes touch it.
-        val fixed = if (options.translate) raw else DictationFixes.apply(
-            WordReplacements.without(options.fixes, options.replacements), WordReplacements.apply(options.replacements, raw))
+        val fixes = if (options.translate) emptyList() else WordReplacements.without(options.fixes, options.replacements)
+        val fixed = if (options.translate) raw else DictationFixes.apply(fixes, WordReplacements.apply(options.replacements, raw))
         val spelled = VocabularySpelling.apply(options.vocabulary, fixed)
         if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language)
         val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
@@ -24,7 +24,11 @@ internal object SpokenText {
             val tagged = if (!options.translate && language == "en") tagger?.invoke(spoken) else null
             tagged?.takeIf { it.isNotBlank() } ?: SpokenCleanup.clean(spoken, language)
         }
-        val styled = style(cleaned, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation)
+        // S1 can expand a code even when the recognizer got it right. Only
+        // reapply confirmed code joins here, never cascade ordinary fixes.
+        val restored = if (cleaned == spoken || fixes.isEmpty()) cleaned else
+            DictationFixes.apply(fixes.filter { DictationEdits.compactCode(it.heard, it.meant) }, cleaned)
+        val styled = style(restored, options.style, language, options.endWithPeriod, options.formatLists, options.spokenPunctuation)
         // French spacing goes last, since every style takes the spaces before marks out; Verbatim keeps the model's.
         return FrenchSpacing.apply(finished(styled, options, language), language)
     }

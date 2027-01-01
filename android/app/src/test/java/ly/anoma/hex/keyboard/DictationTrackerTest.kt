@@ -1,6 +1,7 @@
 package ly.anoma.hex.keyboard
 
 import ly.anoma.hex.speech.DictationEdit
+import ly.anoma.hex.speech.DictationFixes
 import ly.anoma.hex.speech.DictationOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -80,6 +81,18 @@ class DictationTrackerTest {
         tracker.observe()
         assertEquals(listOf(DictationOutcome.Edited), outcomes())
         assertEquals(listOf("Claude"), results.single().pairs.map { it.meant })
+    }
+
+    @Test fun manualCodeJoinIsAvailableWhenTheNextDictationStarts() {
+        dictate("S one.")
+        tracker.observe()
+        field.replace(0, 5, "S1")
+        tracker.settle()
+        val records = DictationFixes.merge(emptyList(), results.single(), now)
+        val fixes = DictationFixes.learned(DictationFixes.decode(DictationFixes.encode(records)))
+        assertEquals(1, fixes.single().count)
+        assertEquals("Use S1 now.", DictationFixes.apply(fixes, "Use s one now."))
+        assertEquals("S one", DictationFixes.apply(DictationFixes.active(fixes, setOf(fixes.single().id)), "S one"))
     }
 
     @Test fun aNewDictationSettlesTheOneBeforeIt() {

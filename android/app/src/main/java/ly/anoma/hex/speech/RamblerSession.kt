@@ -8,6 +8,7 @@ internal class RamblerStats {
     var accepted = 0
     var overlaps = 0
     var joins = 0
+    var overlapEdits = 0
     var hints = 0
     var comparisons = 0
     var changes = 0
@@ -19,7 +20,7 @@ internal class RamblerStats {
     fun summary() = "Rambler used S1-mini for $accepted of $sections sections, fallbacks ${sections - accepted}\n" +
         "  Smart ${smartMs} ms, S1-mini ${rewriteMs} ms, 38M ${rankingMs} ms total\n" +
         "  38M changes $changes, comparisons $comparisons, skipped $skipped, $hints technical hints offered\n" +
-        "  Prior context in $overlaps sections, $joins continuation joins"
+        "  Prior context in $overlaps sections, $joins continuation joins, $overlapEdits edits to earlier text"
 }
 
 /** One session per recording or fixed Labs replay. Same recognition hints,
@@ -59,6 +60,7 @@ internal class RamblerSession(ranker: VoiceRanker) {
         }
         if (cancelled() || formatted.isBlank()) return false
         if (boundary.join) stats.joins++
+        if (boundary.revised) stats.overlapEdits++
         history.append(out, raw, formatted, boundary)
         return true
     }

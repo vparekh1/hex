@@ -69,15 +69,33 @@ internal fun DiagnosticsPage() {
             if (busy) null else Diagnostics::runInKeyboard)
     }
     if (BuildConfig.DEBUG) Group("English Rambler") {
-        Entry("Test Rambler", rambler.progress ?: if (keyboard == Diagnostics.Speed.Waiting)
-            "Finish the queued keyboard speed test first."
-        else "Check context, capitalization, 38M choices and hints. Compare streaming with a full cleanup using fixed text and the 11-second clip. No microphone.",
-            value = if (running) "Cancel" else "Run",
-            action = when {
-                running -> Diagnostics::cancelRambler
-                busy || keyboard == Diagnostics.Speed.Waiting -> null
-                else -> ({ Diagnostics.runRambler(context) })
-            }, noteLines = Int.MAX_VALUE)
+        val waiting = keyboard == Diagnostics.Speed.Waiting
+        val queued = "Finish the queued keyboard speed test first."
+        val quick = running && !rambler.longTest
+        val long = running && rambler.longTest
+        Entry("Test Rambler", when {
+            quick -> rambler.progress
+            waiting -> queued
+            else -> "Check context, capitalization, 38M choices and hints. Compare streaming with a full cleanup using fixed text and the 11-second clip. No microphone."
+        }, value = if (quick) "Cancel" else "Run", action = when {
+            quick -> Diagnostics::cancelRambler
+            busy || waiting -> null
+            else -> ({ Diagnostics.runRambler(context) })
+        }, noteLines = Int.MAX_VALUE)
+        Rule()
+        Entry("Compare long rambles", when {
+            long -> rambler.progress
+            waiting -> queued
+            else -> "Compare streaming and whole transcript cleanup for 2, 3 and 5 minutes at 140 words/min. Checks key details and repetitions. Fixed text, no microphone."
+        }, value = if (long) "Cancel" else "Compare", action = when {
+            long -> Diagnostics::cancelRambler
+            busy || waiting -> null
+            else -> ({ Diagnostics.runRambler(context, longTest = true) })
+        }, titleLines = 3, noteLines = Int.MAX_VALUE)
+        rambler.lengths?.let { result ->
+            Rule()
+            Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
+        }
         rambler.report?.let { result ->
             Rule()
             Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
@@ -100,12 +118,13 @@ internal fun DiagnosticsPage() {
         Rule()
         Entry(stringResource(R.string.diagnostics_pulse), stringResource(R.string.diagnostics_pulse_detail), "", { Diagnostics.strongPulse(context) })
     }
-    if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null && rambler.report == null) {
+    if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null &&
+        rambler.report == null && rambler.lengths == null) {
         Label(stringResource(R.string.diagnostics_none), muted = true, size = 14, lines = Int.MAX_VALUE)
         return
     }
     val base = report(facts, app, keyboard, taps, last)
-    val text = rambler.report?.let { "$base\n$it\n" } ?: base
+    val text = listOfNotNull(base, rambler.report, rambler.lengths).joinToString("\n")
     var copied by remember(text) { mutableStateOf(false) }
     Card {
         SelectionContainer {

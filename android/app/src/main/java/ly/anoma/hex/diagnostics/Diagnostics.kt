@@ -39,6 +39,7 @@ import ly.anoma.hex.speech.ModelAtTick
 import ly.anoma.hex.speech.ModelChoice
 import ly.anoma.hex.speech.ModelChoiceState
 import ly.anoma.hex.speech.ModelChoiceStore
+import ly.anoma.hex.speech.S1Worker
 import ly.anoma.hex.speech.NotCounted
 import ly.anoma.hex.speech.ModelStore
 import ly.anoma.hex.speech.RanOn
@@ -98,21 +99,28 @@ internal object Diagnostics {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var jobs = 0L
 
-    data class RamblerRun(val progress: String? = null, val report: String? = null)
+    data class RamblerRun(val progress: String? = null, val report: String? = null,
+                          val lengths: String? = null, val longTest: Boolean = false)
     val rambler = MutableStateFlow(RamblerRun())
     @Volatile private var stopRambler = false
     val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running || rambler.value.progress != null
 
-    fun runRambler(context: Context) {
+    fun runRambler(context: Context, longTest: Boolean = false) {
         if (!BuildConfig.DEBUG || busy || keyboard.value == Speed.Waiting) return
         val c = context.applicationContext
         stopRambler = false
-        rambler.value = RamblerRun(progress = "Preparing the test…")
+        val previous = rambler.value
+        val run = RamblerRun("Preparing the test…", previous.report.takeIf { longTest },
+            previous.lengths.takeUnless { longTest }, longTest)
+        rambler.value = run
+        fun progress(step: String) {
+            if (!stopRambler) rambler.value = run.copy(progress = step)
+        }
         worker.execute {
             val result = try {
                 if (facts.value == null) facts.value = collect(c)
-                RamblerTest.run(c, { -(++jobs) }, { if (!stopRambler) rambler.value = RamblerRun(progress = it) },
-                    { stopRambler })
+                if (longTest) S1Worker.compareRambles(c, ::progress) { stopRambler }
+                else RamblerTest.run(c, { -(++jobs) }, ::progress) { stopRambler }
             } catch (_: java.util.concurrent.CancellationException) {
                 "Rambler test cancelled."
             } catch (_: Exception) {
@@ -120,14 +128,15 @@ internal object Diagnostics {
             } catch (_: LinkageError) {
                 "Rambler test could not load the model libraries."
             }
-            rambler.value = RamblerRun(report = if (stopRambler) "Rambler test cancelled." else result)
+            val message = if (stopRambler) "Rambler test cancelled." else result
+            rambler.value = if (longTest) previous.copy(lengths = message) else previous.copy(report = message)
         }
     }
 
     fun cancelRambler() {
         stopRambler = true
         val current = rambler.value
-        if (current.progress != null) rambler.compareAndSet(current, RamblerRun(progress = "Stopping…"))
+        if (current.progress != null) rambler.compareAndSet(current, current.copy(progress = "Stopping…"))
     }
 
     fun check(context: Context) {

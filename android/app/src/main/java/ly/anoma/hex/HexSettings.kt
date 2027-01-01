@@ -616,7 +616,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                                 var remove by remember { mutableStateOf(false) }
                                                 Rule()
                                                 Toggle(fix.heard + " → " + fix.meant,
-                                                    stringResource(R.string.learn_fixes_count, fix.count),
+                                                    if (fix.count == 1) stringResource(R.string.learn_fixes_once) else stringResource(R.string.learn_fixes_count, fix.count),
                                                     fix.id !in disabledFixes) { on -> fixStore.disable(fix.id, !on) }
                                                 if (remove) {
                                                     Entry("Forget this correction?", value = "Forget", action = { fixStore.forget(fix.id) })
