@@ -1,37 +1,27 @@
 {
-  "version": "0.2.4-dev-plus.3",
+  "version": "0.2.4-dev-plus.4",
   "source": "256f9a2f06dc97c67f489e36769eea037509068e",
-  "previous": "c072a864c637d33f7b8cf59216193f51025fd98e",
-  "plus": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
-  "previous_plus": "a5f0cc9d481757c1f8392a38eeae0d2bac998f03",
-  "inputs": "abfd7e6bb5c250c77e5592baf51158fbde84848954c84a4ff88bed7e0e068a38",
-  "previous_inputs": null,
-  "run_id": 53060232873,
-  "nightly_number": 4,
-  "run_number": 3,
-  "artifact_id": 18369747951,
-  "version_code": 8,
+  "previous": "256f9a2f06dc97c67f489e36769eea037509068e",
+  "plus": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
+  "previous_plus": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
+  "inputs": "404b5f7c07fbcaa79a02d09062bb3e9bffea29cdfc8d44b45a9711a59b289534",
+  "previous_inputs": "abfd7e6bb5c250c77e5592baf51158fbde84848954c84a4ff88bed7e0e068a38",
+  "run_id": 53065766189,
+  "nightly_number": 6,
+  "run_number": 4,
+  "artifact_id": 18371952857,
+  "version_code": 9,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
-  "first_stable": true,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53060232873/artifacts/18369747951",
-  "sha256": "9a0785436a76acc651c6e95dc529451cd4bcbfce190b48a03d6e214f835bd85c",
-  "created_at": "2027-01-01T00:24:08Z",
-  "expires_at": "2027-01-15T00:24:05Z",
+  "first_stable": false,
+  "download": "https://github.com/vparekh1/hex/actions/runs/53065766189/artifacts/18371952857",
+  "sha256": "60307f72120564a6121947033262b7ec3e275d4f895022894a974fc0ee8ec702",
+  "created_at": "2027-01-01T01:17:20Z",
+  "expires_at": "2027-01-15T01:17:19Z",
   "changes": [
     {
-      "repository": "anomalyco/hex",
-      "commit": "c4eba137e8fc9dfcc7c1daa6dbbfae9d15fb65a7",
-      "title": "fix(android): stop Whisper writing em dashes in English dictation (#5008) (#5014)"
-    },
-    {
       "repository": "vparekh1/hex",
-      "commit": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
-      "title": "Enable tested Vulkan offload for Dev Plus Qwen on Adreno with isolated CPU fallback"
-    },
-    {
-      "repository": "vparekh1/hex",
-      "commit": "f56d38b637724d9c6331f8b131aeccd74533fd45",
-      "title": "Add four keyboard cleanup modes with offline Qwen3-1.7B and port iOS transcript validation"
+      "commit": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
+      "title": "Prefill Qwen during dictation, verify token batches on Adreno 840 and accelerate Smart projections on SM8850"
     }
   ]
 }
