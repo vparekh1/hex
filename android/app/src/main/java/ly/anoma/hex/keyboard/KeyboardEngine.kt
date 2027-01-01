@@ -16,6 +16,7 @@ import ly.anoma.hex.typing.SwipeStrength
 import ly.anoma.hex.typing.SwipeContacts
 import ly.anoma.hex.typing.AdaptiveTouch
 import ly.anoma.hex.typing.Correction
+import ly.anoma.hex.typing.DictionaryEntry
 import ly.anoma.hex.typing.FastTaps
 import ly.anoma.hex.typing.KeyGrid
 import ly.anoma.hex.typing.KeyPoint
@@ -389,6 +390,17 @@ internal class KeyboardEngine(
 
     /** The clipboard changed: the strip's Paste tool comes or goes at once. */
     fun clipboardChanged() { surface?.toolsChanged() }
+
+    fun removableWord(text: String): DictionaryEntry? {
+        val w = word ?: return null
+        if (secure || !learnsTyping || exactField || w.standIn || swiping || !target.connected) return null
+        return w.decoder.personal?.removable(text)
+    }
+
+    fun removingPersonalWord(entry: DictionaryEntry) {
+        // Space after an undo must not immediately learn the deleted typo again.
+        if (word?.token?.let(::removableWord) == entry) kept.drop()
+    }
 
     /** Android's personal dictionary changed: every loaded language reads it again, off the main thread. */
     fun personalWordsChanged() { for (decoder in models.values) loadPersonal(decoder) }
@@ -1440,7 +1452,7 @@ internal class KeyboardEngine(
         swiped = Swiped(text, alternatives); takenBack = null
         swipeAnchor = advanceBefore(b, 0, inserted)
         swipeAnchor?.let { contextModel()?.prefetch(it) }
-        showStrip(alternatives.map { Suggestion(it, Suggestion.Kind.Word) })
+        showSwipeChoices(text, alternatives)
         inputDone()
     }
 
@@ -1503,6 +1515,12 @@ internal class KeyboardEngine(
         return out
     }
 
+    private fun showSwipeChoices(text: String, alternatives: List<String>) {
+        val choices = alternatives.map { Suggestion(it, Suggestion.Kind.Word) }
+        showStrip(if (removableWord(text) == null) choices else
+            listOf(Suggestion(text, Suggestion.Kind.Typed)) + choices.take(Suggestion.SLOTS - 1))
+    }
+
     /** The strip tapped right after a swipe: another reading takes the swiped word's place, or a word delete took
      * back goes in again. False when [text] isn't one of them. */
     private fun pickSwiped(text: String): Boolean {
@@ -1515,12 +1533,16 @@ internal class KeyboardEngine(
             showStrip(emptyList()); inputDone(); return true
         }
         val s = swiped ?: return false
+        if (text == s.word && sameAnchor(swipeAnchor, before())) {
+            space()
+            return true
+        }
         if (text !in s.alternatives) return false
         val b = before()
         if (!sameAnchor(swipeAnchor, b) || !replace(s.word, text)) { forgetSwipe(); return false }
         val alternatives = (listOf(s.word) + s.alternatives.filter { it != text }).take(3)
         swiped = Swiped(text, alternatives); swipeAnchor = advanceBefore(b, s.word.length, text)
-        showStrip(alternatives.map { Suggestion(it, Suggestion.Kind.Word) })
+        showSwipeChoices(text, alternatives)
         return true
     }
 

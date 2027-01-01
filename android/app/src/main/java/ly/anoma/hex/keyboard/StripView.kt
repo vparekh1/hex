@@ -22,6 +22,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.R
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.typing.Suggestion
@@ -99,6 +100,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val noticeText = TextView(context)
     private val noticeClose = FrameLayout(context)
     private var notice: StripNotice? = null
+    private var dictionaryNotice: StripNotice? = null
     // Labs › Keyboard › Offer what I just copied: the text copied in the last 2 minutes, once, in the tools' place.
     private val copyRow = LinearLayout(context)
     private val copyChip = TextView(context)
@@ -354,6 +356,29 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         return true
     }
 
+    /** Use the strip itself so the confirmation never needs an overlay window or
+     * moves focus out of the editor. Any change to the strip cancels the prompt. */
+    private fun confirmRemoval(spelling: String) {
+        host.flushRollover()
+        val entry = ime.engine.removableWord(spelling) ?: return
+        fun message(text: String, action: () -> Unit = {}) {
+            val item = StripNotice(text, context.getString(R.string.keyboard_note_dismiss), action, {})
+            dictionaryNotice = item
+            notice(item)
+            postDelayed({ if (dictionaryNotice === item) clearDictionaryNotice() }, 6000L)
+        }
+        val scope = entry.locale?.takeIf { it.isNotBlank() } ?: "all languages"
+        message("Tap to remove “${entry.spelling}” from personal dictionary ($scope)") {
+            if (ime.engine.removableWord(spelling) != entry) return@message
+            message("Removing…")
+            val pending = notice
+            ime.removePersonalWord(entry) { ok ->
+                if (isAttachedToWindow && notice === pending)
+                    message(if (ok) "Removed from personal dictionary" else "Couldn’t remove word. Check Android’s personal dictionary.")
+            }
+        }
+    }
+
     /** The slots left to right, as placed ([Suggestion.place], [SteadyStrip]): with what was typed among
      * them, typed in quotes on the left then the fix (in a chip) or the likeliest word in the middle;
      * otherwise the likeliest word in the middle and the next on the left, as Gboard and iPhone place
@@ -361,11 +386,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     fun suggestions(slots: List<Suggestion?>) {
         // Typing or swiping started: the suggestions (a swipe's word so far) matter more than the notice, which comes
         // back in the next field.
+        clearDictionaryNotice()
         if (slots.any { it?.kind == Suggestion.Kind.Typed } || ime.engine.swiping) notice = null
         val shown = List(Suggestion.SLOTS) { slots.getOrNull(it) }
         val next = Array(Suggestion.SLOTS) { shown[it]?.text }
         // New suggestions (a letter typed, a word picked, another field) bring them back from the tools key's swap.
         if (!next.contentEquals(offered)) toolsPinned = false
+        for (i in next.indices) if (next[i] != offered[i]) slotViews[i].cancelLongPress()
         offered = next
         var chip = -1
         for (i in 0..2) {
@@ -384,6 +411,11 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
                 emoji -> context.getString(R.string.keyboard_suggest_emoji, s)
                 else -> context.getString(R.string.keyboard_suggest, s)
             }
+            val removable = BuildConfig.DEBUG && !emoji && s.isNotEmpty() && ime.engine.removableWord(s) != null
+            val hold = if (removable) View.OnLongClickListener { confirmRemoval(s); true } else null
+            slotViews[i].setOnLongClickListener(hold)
+            slotViews[i].isLongClickable = removable
+            if (removable) slotViews[i].contentDescription = "${slotViews[i].contentDescription}. Hold to remove from personal dictionary."
             slotViews[i].isEnabled = s.isNotEmpty()
         }
         // A divider only between two filled slots, and never beside the chip.
@@ -620,7 +652,15 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         }
     }
 
+    private fun clearDictionaryNotice() {
+        val item = dictionaryNotice ?: return
+        dictionaryNotice = null
+        if (notice === item) notice(null)
+    }
+
     fun cancelGestures() {
+        slotViews.forEach { it.cancelLongPress() }
+        clearDictionaryNotice()
         removeCallbacks(hold)
         held = false; tracking = false
         hexKey.isPressed = false

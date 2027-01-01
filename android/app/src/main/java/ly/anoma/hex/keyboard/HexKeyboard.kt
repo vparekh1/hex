@@ -63,6 +63,7 @@ import ly.anoma.hex.speech.keepAwake
 import ly.anoma.hex.speech.swipeUnreadableIn
 import ly.anoma.hex.speech.typingLayout
 import ly.anoma.hex.typing.AdaptiveTouchStore
+import ly.anoma.hex.typing.DictionaryEntry
 import ly.anoma.hex.typing.FastTaps
 import ly.anoma.hex.typing.ImportedWords
 import ly.anoma.hex.typing.PersonalDictionary
@@ -620,6 +621,18 @@ class HexKeyboard : InputMethodService() {
         compactShown -> feedback.hardwareShortcut.hint(this)
         else -> getString(R.string.keyboard_hint_hold)
     }
+    internal fun removePersonalWord(entry: DictionaryEntry, done: (Boolean) -> Unit) {
+        engine.removingPersonalWord(entry)
+        words.execute {
+            val removed = entry.remove(contentResolver)
+            if (removed) added.clear()
+            main.post {
+                if (removed) engine.personalWordsChanged()
+                done(removed)
+            }
+        }
+    }
+
     // Labs › Keyboard › Learn new words: what this process added, touched only on the words thread.
     private val added = HashSet<String>()
     /** Labs › Keyboard › Learn new words: [word] joins Android's personal dictionary off the main thread (the content

@@ -36,6 +36,10 @@ If a prediction is late, absent or for different text, Hex uses its ordinary dec
 
 To compare on your phone, use the same layout and autocorrect settings in both runs. Alternate the switch off and on. Try tapping “The dog wagged its rail” with the R near T, then with R centered. Check ordinary names, custom words, gesture previews and backspace undo. Test both a newly opened keyboard and one that has been in use for several sentences. Device speed and correction rates require a phone benchmark.
 
+## Remove a personal word
+
+Type or swipe the saved word and hold it in the suggestion strip. Tap the removal message to confirm, or use the × to cancel. A saved word keeps the left slot so you can reach it even when all three suggestions would otherwise be alternatives. Removing the word deletes the matching Android personal dictionary entry for the displayed locale, affecting other keyboards that use that dictionary. It leaves the current text alone. Built-in words, imported-only words, contacts and shortcuts cannot be deleted this way. A separate remembered rejection can still prevent a correction.
+
 ## Review rejected autocorrections
 
 Open **Settings → Keyboard → Rejected corrections**. The list groups explicit autocorrection undos by language and spelling pair. One undo keeps the current spelling. Two stop that correction in future. **Restore** removes the count for that pair. **Restore all corrections** asks for confirmation. Neither changes the Android personal dictionary or touch learning.

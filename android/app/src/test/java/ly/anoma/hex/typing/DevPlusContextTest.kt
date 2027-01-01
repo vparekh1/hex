@@ -84,6 +84,29 @@ class DevPlusContextTest {
         } finally { context.close() }
     }
 
+    @Test fun onlyAndroidDictionaryWordsHaveARemovalAction() {
+        val typo = DictionaryEntry(17L, "Jrllo", "en_US")
+        val apostrophe = DictionaryEntry(42L, "O'Neil", null)
+        val personal = PersonalWords(model, listOf("Jrllo", "O'Neil", "Zorbex"),
+            mapOf("brb" to "be right back"), mapOf("jrllo" to typo, "o'neil" to apostrophe))
+        assertEquals(typo, personal.removable("JRLLO"))
+        assertEquals(apostrophe, personal.removable("O’Neil"))
+        for (other in listOf("jrll", "jrllo!", "Zorbex", "hello", "brb", "be right back"))
+            assertNull(personal.removable(other))
+    }
+
+    @Test fun savedTypoStaysReachableAndRemovalAllowsCorrectionAgain() {
+        decoder.personal = PersonalWords(model, listOf("jrllo"), emptyMap(),
+            mapOf("jrllo" to DictionaryEntry(42L, "jrllo", "en")))
+        val word = tap("Say ", "jrllo")
+        val scores = TypingScores { _, _ -> 3.0 }
+        val slots = word.strip(ranking = scores)
+        assertEquals(Suggestion("jrllo", Suggestion.Kind.Typed), slots.first())
+        assertNull(word.replacement())
+        decoder.personal = PersonalWords(model, emptyList(), emptyMap())
+        assertEquals("hello", word.replacement())
+    }
+
     @Test fun realWordNeedsBothTouchAndContext() {
         val scores = TypingScores { word, _ -> when (word) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
         assertNull(rail(19.0, null))

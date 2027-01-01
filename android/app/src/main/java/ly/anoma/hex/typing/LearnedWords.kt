@@ -2,6 +2,7 @@ package ly.anoma.hex.typing
 
 import android.content.ContentResolver
 import android.content.Context
+import android.provider.BaseColumns
 import android.provider.UserDictionary
 import java.util.Locale
 
@@ -53,6 +54,19 @@ internal class PendingKeep {
         val k = kept ?: return null
         kept = null
         return k.takeIf { before == anchor && token == it.word && language == it.language }
+    }
+}
+
+/** A confirmation refers to one specific row. If the spelling or locale
+ * changes, or it becomes a shortcut, the old action cannot delete it. */
+internal data class DictionaryEntry(val id: Long, val spelling: String, val locale: String?) {
+    fun remove(resolver: ContentResolver): Boolean {
+        val language = if (locale == null) "locale IS NULL" else "locale = ?"
+        val where = "${BaseColumns._ID} = ? AND word = ? AND $language AND (shortcut IS NULL OR shortcut = '')"
+        val args = listOfNotNull(id.toString(), spelling, locale).toTypedArray()
+        return try {
+            resolver.delete(UserDictionary.Words.CONTENT_URI, where, args) == 1
+        } catch (_: RuntimeException) { false }
     }
 }
 

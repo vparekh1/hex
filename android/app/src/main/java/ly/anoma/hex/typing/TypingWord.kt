@@ -64,6 +64,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     private val speeds = ArrayList<Double>()
     var contextScores: ((String) -> TypingScores?)? = null
     private var lastScores: TypingScores? = null
+    private var lastPersonal: PersonalWords? = null
     private var decision: SpatialDecoder.Decision? = null
     // The text before the word, the word before it (lowercase, null after punctuation) and
     // whether the word starts a sentence.
@@ -119,7 +120,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     fun reset(before: String = "") {
         token = ""; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); personalized = false; decision = null; literalOnly = false
         physical = false; physicalFix = null
-        lastScores = null
+        lastScores = null; lastPersonal = null
         this.before = before
         previousText = previousWord(before).takeIf { it.isNotEmpty() }
         previous = model.context(previousText.orEmpty())
@@ -298,7 +299,10 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             }
             if (ranked.isNotEmpty()) {
                 val choices = ranked.map { Suggestion(it, if (it == fix) Suggestion.Kind.Fix else Suggestion.Kind.Word) }
-                return if (choices.size < Suggestion.SLOTS && showTyped) listOf(typed) + choices else choices
+                // Keep the literal reachable for long-press dictionary removal.
+                val removable = decoder.personal?.removable(token) != null
+                return if (removable || (choices.size < Suggestion.SLOTS && showTyped))
+                    listOf(typed) + choices.take(Suggestion.SLOTS - 1) else choices
             }
         }
         if (pool.isEmpty()) return listOf(typed)
@@ -352,7 +356,12 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     }
     private fun decision(): SpatialDecoder.Decision {
         val scores = contextScores?.invoke(before)
-        if (lastScores !== scores) { decision = null; lastScores = scores }
+        val personal = decoder.personal
+        if (lastScores !== scores || lastPersonal !== personal) {
+            decision = null
+            lastScores = scores
+            lastPersonal = personal
+        }
         return decision ?: guarded(decoder.decide(lookup(token.lowercase()), taps, previous, suggestSwearWords,
             letterSpaces, shifted(), scores)).also { decision = it }
     }

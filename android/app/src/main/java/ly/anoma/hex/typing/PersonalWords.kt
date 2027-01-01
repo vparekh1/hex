@@ -1,6 +1,7 @@
 package ly.anoma.hex.typing
 
 import android.content.ContentResolver
+import android.provider.BaseColumns
 import android.provider.UserDictionary
 
 /** A word list sorted by letter codes, searched letter by letter: the model's, or your own. */
@@ -17,7 +18,17 @@ internal interface Lexicon {
  * moderately common one), the strip completes them, a word typed in lowercase takes the capitals you
  * gave it ("github" -> "GitHub") unless it is also an ordinary word ("will"), and a shortcut is
  * replaced by its phrase (`replacement`). Words in the model's alphabet only; nothing is written. */
-internal class PersonalWords(private val model: TypingModel, words: Collection<String>, shortcuts: Map<String, String>) : Lexicon {
+internal class PersonalWords @JvmOverloads constructor(
+    private val model: TypingModel, words: Collection<String>, shortcuts: Map<String, String>,
+    private val stored: Map<String, DictionaryEntry> = emptyMap()
+) : Lexicon {
+    /** Only ordinary Android dictionary rows are removable. Imported words,
+     * shortcut expansions and contact candidates have no row here. */
+    fun removable(spelling: String): DictionaryEntry? {
+        val key = spelling.replace('’', '\'').lowercase()
+        return stored[key]?.takeIf { key in lookup }
+    }
+
     private val codes: Array<ByteArray>
     private val texts: Array<String>
     private val lowers: Array<String>
@@ -152,23 +163,29 @@ internal class PersonalWords(private val model: TypingModel, words: Collection<S
         fun read(resolver: ContentResolver, model: TypingModel, imported: List<String> = emptyList()): PersonalWords {
             val words = ArrayList<String>()
             val shortcuts = HashMap<String, String>()
+            val stored = HashMap<String, DictionaryEntry>()
             try {
                 resolver.query(UserDictionary.Words.CONTENT_URI,
-                    arrayOf(UserDictionary.Words.WORD, UserDictionary.Words.SHORTCUT, UserDictionary.Words.LOCALE),
+                    arrayOf(UserDictionary.Words.WORD, UserDictionary.Words.SHORTCUT, UserDictionary.Words.LOCALE, BaseColumns._ID),
                     null, null, null)?.use { cursor ->
                     while (cursor.moveToNext() && words.size + shortcuts.size < LIMIT) {
                         if (!applies(cursor.getString(2), model.language)) continue
-                        val word = cursor.getString(0)?.trim().orEmpty()
+                        val storedWord = cursor.getString(0) ?: continue
+                        val word = storedWord.trim()
                         if (word.isEmpty()) continue
                         val shortcut = cursor.getString(1)?.trim().orEmpty()
                         if (shortcut.isNotEmpty() && !shortcut.equals(word, ignoreCase = true)) shortcuts[shortcut] = word
-                        else words.add(word)
+                        else {
+                            words.add(word)
+                            if (shortcut.isEmpty()) stored.putIfAbsent(word.lowercase(),
+                                DictionaryEntry(cursor.getLong(3), storedWord, cursor.getString(2)))
+                        }
                     }
                 }
             } catch (_: RuntimeException) {
-                words.clear(); shortcuts.clear()
+                words.clear(); shortcuts.clear(); stored.clear()
             }
-            return PersonalWords(model, words + newTo(model, imported), shortcuts)
+            return PersonalWords(model, words + newTo(model, imported), shortcuts, stored)
         }
 
         /** The [imported] words the model doesn't already have. */
