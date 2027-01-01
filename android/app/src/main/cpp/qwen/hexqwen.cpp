@@ -11,6 +11,14 @@
 #include <string>
 #include <vector>
 
+#ifdef HEX_VULKAN
+#include "shader_cache.h"
+hexvk::Stats hexvk::stats;
+#define HEX_STAGE(text) (hexvk::stats.phase = text)
+#else
+#define HEX_STAGE(text) ((void)0)
+#endif
+
 namespace {
 using Clock = std::chrono::steady_clock;
 llama_model *model = nullptr;
@@ -39,6 +47,7 @@ std::vector<llama_token> prefix;
 Clock::time_point deadline; // stable callback address, serialized inference worker
 
 Context create_context() {
+    HEX_STAGE("Allocating the GPU context");
     auto settings = llama_context_default_params();
 #ifdef HEX_VULKAN
     // Keep the first Android path conservative. llama.cpp applies its Qualcomm
@@ -93,6 +102,7 @@ std::string generate(const std::string &prompt, bool prepare) {
         }
         return llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, work.get()) == 0;
     };
+    HEX_STAGE(prepare ? "Processing the instructions" : "Processing the sample");
     for (int i = offset; i < n; i += batch) {
         if (!decode(tokens.data() + i, std::min(batch, n - i), i, false)) return {};
     }
@@ -135,6 +145,7 @@ std::string generate(const std::string &prompt, bool prepare) {
         result.append(piece, length);
         return result.size() <= 16384;
     };
+    HEX_STAGE("Generating the result");
     hex::copy_decode(draft, std::min(1024, context - n),
         [&](int row) { return llama_sampler_sample(sampler.get(), ctx.get(), row); }, emit,
         [&](const llama_token *ids, int count, int used) { return decode(ids, count, n + used, true); },
@@ -147,6 +158,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) {
     try {
         if (model) return true;
+        HEX_STAGE("Initializing the Vulkan driver");
         static const bool initialized = [] {
             llama_log_set(silent, nullptr);
             llama_backend_init();
@@ -157,7 +169,10 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
 #ifdef HEX_VULKAN
         // Never let an unsupported device pass the on-device GPU test via CPU-only inference.
         auto gpu = ggml_backend_dev_by_name("Vulkan0");
-        if (!gpu) return false;
+        if (!gpu) {
+            hexvk::stats.error = "No compatible Vulkan compute device was found";
+            return false;
+        }
         static ggml_backend_dev_t devices[] = { gpu, nullptr };
         const std::string device = ggml_backend_dev_description(gpu);
         adreno840 = device.find("Adreno") != std::string::npos && device.find("840") != std::string::npos;
@@ -168,7 +183,11 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         params.n_gpu_layers = 0;
 #endif
         params.load_mode = LLAMA_LOAD_MODE_MMAP;
+        HEX_STAGE("Loading Qwen into GPU memory");
         model = llama_model_load_from_file(bytes(env, path).c_str(), params);
+#ifdef HEX_VULKAN
+        if (!model) hexvk::stats.error = "Could not load Qwen into GPU memory";
+#endif
         return model != nullptr;
     } catch (...) { return false; }
 }
@@ -176,6 +195,7 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_ly_anoma_hex_speech_QwenNative_run(JNIEnv *env, jobject, jbyteArray prompt, jint millis, jboolean prepare) {
     try {
+        HEX_STAGE("Tokenizing the input");
         cancelled.store(false);
         deadline = Clock::now() + std::chrono::milliseconds(millis);
         const auto result = generate(bytes(env, prompt), prepare);
@@ -196,3 +216,29 @@ Java_ly_anoma_hex_speech_QwenNative_release(JNIEnv *, jobject) {
     if (model) llama_model_free(model);
     model = nullptr;
 }
+
+#ifdef HEX_VULKAN
+extern "C" JNIEXPORT void JNICALL
+Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteArray path) {
+    // Runs on the serialized inference thread, before backend initialization.
+    auto &s = hexvk::stats;
+    if (s.dir.empty() && !model) s.dir = bytes(env, path);
+    s.error = nullptr;
+    s.pipelineError = 0;
+    s.compiled = s.hits = s.writes = 0;
+    s.phase = "Starting Vulkan";
+}
+
+// Only fixed labels and aggregate counts cross IPC. Never return driver log lines.
+extern "C" JNIEXPORT jstring JNICALL
+Java_ly_anoma_hex_speech_QwenNative_vulkanStatus(JNIEnv *env, jobject) {
+    auto &s = hexvk::stats;
+    const char *error = s.error.load();
+    std::string phase = error ? error : s.busy ? "Compiling shaders" : s.phase.load();
+    const int code = s.pipelineError.load();
+    if (code) phase = "Vulkan pipeline creation failed (VkResult " + std::to_string(code) + ")";
+    phase += ". Shaders compiled " + std::to_string(s.compiled.load()) +
+             ", reused " + std::to_string(s.hits.load()) + ", saved " + std::to_string(s.writes.load());
+    return env->NewStringUTF(phase.c_str());
+}
+#endif

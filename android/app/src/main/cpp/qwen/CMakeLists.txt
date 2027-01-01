@@ -35,6 +35,16 @@ FetchContent_Declare(llama_cpp
     PATCH_COMMAND ${PATCH_PROGRAM} -p1 -F0 -t -N -i ${CMAKE_CURRENT_SOURCE_DIR}/../ggml-no-debugger.patch
     COMMAND ${PATCH_PROGRAM} -p1 -F0 -t -N -i ${CMAKE_CURRENT_SOURCE_DIR}/static-backends.patch)
 FetchContent_MakeAvailable(llama_cpp)
+if(HEX_VULKAN)
+    # The CPU and Vulkan builds share one pinned source tree.
+    set(vk_source "${llama_cpp_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    file(READ "${vk_source}" backend)
+    if(NOT backend MATCHES "hexvk::Shader")
+        execute_process(COMMAND "${PATCH_PROGRAM}" -p1 -F0 -t -N -i "${CMAKE_CURRENT_SOURCE_DIR}/shader-cache.patch"
+            WORKING_DIRECTORY "${llama_cpp_SOURCE_DIR}" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+    target_include_directories(ggml-vulkan PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_library(hexqwen SHARED hexqwen.cpp)
 target_link_libraries(hexqwen PRIVATE llama)
 if(HEX_VULKAN)

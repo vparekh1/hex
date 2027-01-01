@@ -112,6 +112,17 @@ class DevPlusContextTest {
         } finally { release.countDown(); context.close() }
     }
 
+    @Test fun findX9UltraUsesTheMeasuredWinnerForEachWorkload() {
+        val profile = EnglishProfile(TypingBenchmark.wins(3.6, 4.2), TypingBenchmark.wins(14.0, 10.7))
+        assertEquals(EnglishProfile(), profile)
+        assertFalse(profile.parallel(1))
+        assertFalse(profile.parallel(3))
+        assertTrue(profile.parallel(4))
+        assertTrue(profile.parallel(32))
+        assertFalse(TypingBenchmark.wins(3.6, 3.5))
+        assertTrue(TypingBenchmark.wins(3.6, 2.9))
+    }
+
     @Test fun onlyEnglishOnEliteGenFiveUsesTheFastPath() {
         assertTrue(TypingNetwork.supportsElite("en", "SM8850-AC"))
         assertTrue(TypingNetwork.supportsElite("en", "Snapdragon 8 Elite Gen 5"))

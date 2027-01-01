@@ -26,8 +26,8 @@ bool hasFastMath() {
 #endif
 }
 
-// Helpers exist only while preparing or scoring one boundary. The calling
-// worker participates. If a thread can't start, use the ones we have.
+// Helpers sleep at the barrier between calls and exit with the owning worker.
+// Drop the stack-backed callback as soon as every lane has finished.
 class Team {
     struct Lane {
         Team *team;
@@ -88,6 +88,8 @@ public:
         pthread_barrier_wait(&barrier);
         fn(0, size);
         pthread_barrier_wait(&barrier);
+        work = nullptr;
+        apply = nullptr;
     }
 };
 

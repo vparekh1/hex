@@ -1,6 +1,6 @@
 package ly.anoma.hex.typing
 
-import android.content.res.AssetManager
+import android.content.Context
 import android.os.Build
 import java.io.DataInputStream
 import java.io.FileInputStream
@@ -81,9 +81,31 @@ internal class TypingTokens(source: InputStream) {
     }
 }
 
+/** One full native tile is four tokens. The Find X9 Ultra was faster on a single
+ * core for incremental predictions and on four cores for a changed sentence. */
+internal data class EnglishProfile(val short: Boolean = false, val long: Boolean = true) {
+    fun parallel(newTokens: Int) = if (newTokens < 4) short else long
+
+    companion object {
+        private fun prefs(app: Context) = app.getSharedPreferences("typing-performance", Context.MODE_PRIVATE)
+        private val identity get() = "fml-v2/" + Build.FINGERPRINT
+
+        fun load(app: Context): EnglishProfile {
+            val state = prefs(app)
+            if (state.getString("device", null) != identity) return EnglishProfile()
+            return EnglishProfile(state.getBoolean("short", false), state.getBoolean("long", true))
+        }
+
+        fun save(app: Context, profile: EnglishProfile) {
+            prefs(app).edit().putString("device", identity).putBoolean("short", profile.short)
+                .putBoolean("long", profile.long).apply()
+        }
+    }
+}
+
 /** Worker-confined KV state. Only immutable rows of log probabilities leave the worker. */
 internal class TypingNetwork(private val weights: ByteBuffer, private val tokens: TypingTokens,
-                             useElite: Boolean = false) : NeuralContext.Predictor {
+                             useElite: Boolean = false, private val profile: EnglishProfile = EnglishProfile()) : NeuralContext.Predictor {
     var accelerated = useElite
         private set
     private val cache = ByteBuffer.allocateDirect(12 * 32 * 2 * 128 * 4)
@@ -96,9 +118,11 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
         var prefix = 0
         while (prefix < minOf(previous.size, ids.lastIndex) && previous[prefix] == ids[prefix]) prefix++
         val logs = FloatArray(VOCAB)
-        if (!score(weights, cache, ids, prefix, logs, accelerated)) {
-            // Never combine the FP16-input cache with the reference kernel.
-            check(accelerated)
+        // Both paths store identical FP32 K/V layouts. Count only the uncached suffix.
+        val parallel = accelerated && profile.parallel(ids.size - prefix)
+        if (!score(weights, cache, ids, prefix, logs, parallel)) {
+            // A failed kernel may have written only part of a layer.
+            check(parallel)
             accelerated = false
             check(score(weights, cache, ids, 0, logs, false))
         }
@@ -114,7 +138,8 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
         // attention state or predictions in this shared table.
         @Volatile private var vocabulary: TypingTokens? = null
 
-        fun load(assets: AssetManager, language: String, reference: Boolean = false): TypingNetwork {
+        fun load(app: Context, language: String, reference: Boolean = false, benchmark: Boolean = false): TypingNetwork {
+            val assets = app.assets
             System.loadLibrary("hextyping")
             val weights = assets.openFd("typing-lm/weights.bin").use { fd ->
                 FileInputStream(fd.fileDescriptor).channel.use {
@@ -124,7 +149,12 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
             val fast = !reference && supportsElite(language, Build.SOC_MODEL)
             val tokens = if (fast) vocabulary ?: TypingTokens(assets.open("typing-lm/tokens.bin")).also { vocabulary = it }
                 else TypingTokens(assets.open("typing-lm/tokens.bin"))
-            return TypingNetwork(weights, tokens, fast)
+            val profile = when {
+                !fast -> EnglishProfile(false, false)
+                benchmark -> EnglishProfile(true, true)
+                else -> EnglishProfile.load(app)
+            }
+            return TypingNetwork(weights, tokens, fast, profile)
         }
     }
 }

@@ -161,7 +161,7 @@ class HexKeyboard : InputMethodService() {
             words.execute { added.clear() }
         }
     }
-    private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(assets, it) } else null
+    private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(applicationContext, it) } else null
     internal val engine by lazy {
         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },

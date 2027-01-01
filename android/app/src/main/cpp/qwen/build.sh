@@ -26,7 +26,7 @@ bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$bin/llvm-readelf" -d "$out/libhexqwen_vk.so" > "$build-vk/needed.txt"
 grep -F '[libvulkan.so]' "$build-vk/needed.txt"
 "$bin/llvm-nm" -D --defined-only "$out/libhexqwen_vk.so" > "$build-vk/exports.txt"
-for method in load run abort release; do
+for method in load run abort release configureVulkan vulkanStatus; do
     grep -F "Java_ly_anoma_hex_speech_QwenNative_$method" "$build-vk/exports.txt"
 done
 deps="$build-vk/vk-shaderc/_deps"

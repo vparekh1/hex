@@ -109,7 +109,7 @@ constexpr auto WeightBytes = (Parameters + 2 * Rope) * sizeof(Half);
 // as do the gate and up projections. Attention, SiLU and RMSNorm stay FP32.
 bool fastForward(const Half *rope, const Half *embedding, float *cache,
                  int prefix, int count, Scratch &scratch) {
-    Team team;
+    thread_local Team team;
     const Half *w = embedding + Vocab * D;
     Half rows[Window * F];
     auto *x = scratch.x, *tmp = scratch.tmp, *q = scratch.q;

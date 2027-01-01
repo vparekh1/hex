@@ -6,20 +6,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.*
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** A driver crash should disconnect a private bound service, never take the IME down with it.
- * Only the Dev Plus debug manifest declares this service. No paths or library names cross IPC. */
+private const val PROGRESS = 1
+
+/** The driver lives in a private process. Only a local cache directory and fixed diagnostic
+ * labels are used. No path from the caller is ever passed to native code. */
 internal class VulkanCleanupService : Service() {
     companion object {
         private val inference = Executors.newSingleThreadExecutor { task ->
             Thread(null, task, "hex-qwen-vulkan", 8L * 1024 * 1024)
         }
+        private var configured = false // inference thread only
     }
 
+    private val main by lazy { Handler(Looper.getMainLooper()) }
     private val inbox by lazy {
         Messenger(Handler(Looper.getMainLooper()) { msg ->
             if (msg.sendingUid != Process.myUid()) return@Handler true
@@ -27,20 +33,66 @@ internal class VulkanCleanupService : Service() {
             val reply = msg.replyTo ?: return@Handler true
             val input = msg.data.getByteArray("prompt")
             val prepare = msg.data.getBoolean("prepare")
+            val probe = msg.data.getBoolean("probe")
             val deadline = msg.data.getLong("deadline")
-            inference.execute {
-                val output = runCatching {
-                    val remaining = { deadline - SystemClock.elapsedRealtime() }
-                    if (remaining() <= 0 || !QwenModel.installed(this) ||
-                        !QwenNative.load(QwenModel.file(this).absolutePath.encodeToByteArray())) null
-                    else if (input == null) byteArrayOf(1)
-                    else if (remaining() <= 0) null
-                    else QwenNative.run(input, remaining().coerceIn(1L, 90000L).toInt(), prepare)
-                }.getOrNull()
+            fun respond(progress: Boolean, note: String?, output: ByteArray? = null) {
                 runCatching {
                     reply.send(Message.obtain(null as Handler?, id).apply {
-                        data = Bundle().apply { putByteArray("result", output) }
+                        arg1 = if (progress) PROGRESS else 0
+                        data = Bundle().apply { putString("note", note); putByteArray("result", output) }
                     })
+                }
+            }
+            inference.execute {
+                val running = AtomicBoolean(false)
+                val monitor = object : Runnable {
+                    override fun run() {
+                        if (!running.get() || SystemClock.elapsedRealtime() >= deadline) return
+                        respond(true, QwenNative.vulkanStatus())
+                        main.postDelayed(this, 1000)
+                    }
+                }
+                var failure: String? = null
+                var output: ByteArray? = null
+                try {
+                    fun remaining() = deadline - SystemClock.elapsedRealtime()
+                    if (remaining() <= 0) failure = "Deadline expired before GPU startup"
+                    else if (!QwenModel.installed(this)) failure = "Qwen model file is missing"
+                    else {
+                        if (!configured || (probe && input == null)) {
+                            if (probe) respond(true, "Loading the Vulkan library")
+                            val path = runCatching {
+                                val dir = File(codeCacheDir, "qwen-vk-1.3.0-v1-${Build.FINGERPRINT.hashCode()}")
+                                if (dir.isDirectory || dir.mkdirs()) dir.absolutePath else ""
+                            }.getOrDefault("")
+                            QwenNative.configureVulkan(path.encodeToByteArray())
+                            configured = true
+                        }
+                        if (probe) {
+                            running.set(true)
+                            main.post(monitor)
+                        }
+                        if (!QwenNative.load(QwenModel.file(this).absolutePath.encodeToByteArray())) {
+                            failure = "GPU startup failed. " + QwenNative.vulkanStatus()
+                        } else if (remaining() <= 0) failure = "Deadline expired while loading Qwen"
+                        else if (input == null) output = byteArrayOf(1)
+                        else {
+                            val cap = if (probe) VulkanCheck.BUDGET_MS else 12_000L
+                            output = QwenNative.run(input, remaining().coerceIn(1L, cap).toInt(), prepare)
+                            if (output == null) failure = "GPU returned no result. " + QwenNative.vulkanStatus()
+                        }
+                    }
+                } catch (_: LinkageError) {
+                    failure = "Android could not load the Vulkan library or its entry points"
+                } catch (_: OutOfMemoryError) {
+                    failure = "The GPU service ran out of memory"
+                } catch (e: Exception) {
+                    failure = "GPU service error (${e.javaClass.simpleName})"
+                } finally {
+                    running.set(false)
+                    main.removeCallbacks(monitor)
+                    val note = failure ?: if (probe) runCatching { QwenNative.vulkanStatus() }.getOrNull() else null
+                    respond(false, note, output)
                 }
             }
             true
@@ -62,6 +114,10 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
     private var sequence = 0
     @Volatile private var dead = false
     @Volatile private var pending: CompletableFuture<ByteArray?>? = null
+    @Volatile var failure: String? = null
+        private set
+    @Volatile var stage = "Connecting to GPU service"
+        private set
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
         connected.complete(Messenger(binder))
@@ -80,21 +136,39 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
         bound = false
     }
 
-    fun request(prompt: ByteArray?, timeout: Long, prepare: Boolean = false, cancelled: () -> Boolean): ByteArray? {
-        if (dead || timeout <= 0 || cancelled()) return null
+    fun request(prompt: ByteArray?, timeout: Long, prepare: Boolean = false,
+                progress: ((String) -> Unit)? = null, cancelled: () -> Boolean): ByteArray? {
+        failure = null
+        fun fail(note: String): ByteArray? { failure = note; return null }
+        fun lost() = fail("GPU service disconnected. Last stage: $stage")
+        fun expired() = fail("Time limit reached. Last stage: $stage")
+        if (dead) return lost()
+        if (timeout <= 0) return expired()
+        if (cancelled()) return null
         val deadline = SystemClock.elapsedRealtime() + timeout
         val result = CompletableFuture<ByteArray?>()
         pending = result
         try {
             if (!bound) {
                 bound = app.bindService(Intent(app, VulkanCleanupService::class.java), this, Context.BIND_AUTO_CREATE)
-                if (!bound) return null
+                if (!bound) return fail("Android refused the GPU service connection")
             }
             val remote = connected.get(minOf(5000L, timeout), TimeUnit.MILLISECONDS)
-            if (dead || cancelled()) return null
+            if (dead) return lost()
+            if (cancelled()) return null
             val id = ++sequence
             val response = Messenger(Handler(Looper.getMainLooper()) { msg ->
-                if (msg.what == id && msg.sendingUid == Process.myUid()) result.complete(msg.data.getByteArray("result"))
+                if (msg.what == id && msg.sendingUid == Process.myUid() && pending === result && !result.isDone) {
+                    val note = msg.data.getString("note")
+                    if (msg.arg1 == PROGRESS) {
+                        if (note != null) { stage = note; progress?.invoke(note) }
+                    } else {
+                        val bytes = msg.data.getByteArray("result")
+                        if (bytes == null) failure = note ?: "GPU service returned an empty reply"
+                        else if (note != null) stage = note
+                        result.complete(bytes)
+                    }
+                }
                 true
             })
             remote.send(Message.obtain(null as Handler?, id).apply {
@@ -103,18 +177,26 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
                     putByteArray("prompt", prompt)
                     putLong("deadline", deadline)
                     putBoolean("prepare", prepare)
+                    putBoolean("probe", progress != null)
                 }
             })
             while (!dead && !cancelled()) {
                 val wait = deadline - SystemClock.elapsedRealtime()
-                if (wait <= 0) break
-                try { return result.get(minOf(wait, 100L), TimeUnit.MILLISECONDS) }
-                catch (_: TimeoutException) { /* Observe cancellation between polls. */ }
+                if (wait <= 0) return expired()
+                try {
+                    val bytes = result.get(minOf(wait, 100L), TimeUnit.MILLISECONDS)
+                    return if (dead) lost() else bytes
+                } catch (_: TimeoutException) { /* Observe cancellation between polls. */ }
             }
+            if (dead) return lost()
+        } catch (_: TimeoutException) {
+            return fail("GPU service did not connect within 5 seconds")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-        } catch (_: Exception) {
-            // A dead Binder or failed bind is a recoverable GPU failure.
+            return fail("GPU request interrupted")
+        } catch (e: Exception) {
+            if (dead) return lost()
+            return fail("GPU service connection failed (${e.javaClass.simpleName})")
         } finally {
             pending = null
         }

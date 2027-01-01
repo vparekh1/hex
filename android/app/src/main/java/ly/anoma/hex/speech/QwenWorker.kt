@@ -22,8 +22,9 @@ internal object QwenWorker {
 
     data class Backend(val enabled: Boolean, val testing: Boolean = false, val note: String = "")
     val backend = MutableStateFlow<Backend?>(null)
+    val testStatus = MutableStateFlow("")
     private var gpu: VulkanConnection? = null
-    private val identity get() = "llama-1.3.0-q4-v2/" + android.os.Build.FINGERPRINT
+    private val identity get() = "llama-1.3.0-q4-v3/" + android.os.Build.FINGERPRINT
     private fun prefs(app: Context) = app.getSharedPreferences("qwen-vulkan", Context.MODE_PRIVATE)
 
     @Synchronized fun current(app: Context): Backend = backend.value ?: Backend(
@@ -44,30 +45,59 @@ internal object QwenWorker {
     @Synchronized fun test(app: Context) {
         if (current(app).testing || !QwenModel.installed(app)) return
         val testing = Backend(false, testing = true)
+        testStatus.value = "Waiting for the cleanup worker"
         backend.value = testing
         worker.execute {
             release()
-            val start = System.nanoTime()
-            val ok = runCatching {
-                if (!enoughMemory(app)) return@runCatching false
-                val remote = VulkanConnection(app).also { gpu = it }
-                VulkanCheck.passes { text, ramble ->
-                    fun budget() = 90000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-                    val prefix = TranscriptGuard.prefix(ramble).encodeToByteArray()
-                    if (remote.request(prefix, budget(), prepare = true) { backend.value !== testing } == null)
-                        return@passes null
-                    remote.request(TranscriptGuard.prompt(text, ramble), budget()) { backend.value !== testing }
-                        ?.decodeToString(throwOnInvalidSequence = true)
+            if (backend.value !== testing) return@execute
+            val start = android.os.SystemClock.elapsedRealtime()
+            fun elapsed() = android.os.SystemClock.elapsedRealtime() - start
+            var step = "Checking available memory"
+            fun report(note: String) {
+                if (backend.value === testing) {
+                    testStatus.value = "${elapsed() / 1000}s of 300s · $step. $note"
                 }
-            }.getOrDefault(false)
+            }
+            val issue = try {
+                if (!QwenModel.installed(app)) "The Qwen model is missing"
+                else if (!enoughMemory(app)) "Low memory. Free at least 1.5 GB of RAM and retry"
+                else {
+                    val remote = VulkanConnection(app).also { gpu = it }
+                    fun request(data: ByteArray?, prepare: Boolean = false): ByteArray? {
+                        report("")
+                        return remote.request(data, VulkanCheck.BUDGET_MS - elapsed(), prepare, ::report) {
+                            backend.value !== testing
+                        }
+                    }
+                    step = "Starting the GPU service"
+                    if (request(null) == null) remote.failure ?: "GPU startup failed"
+                    else {
+                        val mismatch = VulkanCheck.failure { text, ramble ->
+                            val name = if (ramble) "2/2 Rambler" else "1/2 Intelligent"
+                            step = "$name · Preparing instructions"
+                            val prefix = TranscriptGuard.prefix(ramble).encodeToByteArray()
+                            if (request(prefix, true) == null) return@failure null
+                            step = "$name · Checking the sample"
+                            request(TranscriptGuard.prompt(text, ramble))?.decodeToString(throwOnInvalidSequence = true)
+                        }
+                        remote.failure ?: mismatch
+                    }
+                }
+            } catch (_: java.nio.charset.CharacterCodingException) {
+                "GPU returned invalid text"
+            } catch (e: Exception) {
+                "Test error (${e.javaClass.simpleName})"
+            }
             synchronized(this) {
+                val seconds = elapsed() / 1000
                 if (backend.value !== testing) release()
-                else if (ok && QwenModel.installed(app)) {
-                    select(app, true, "Vulkan passed both on-device checks.")
+                else if (issue == null && QwenModel.installed(app)) {
+                    val counts = gpu?.stage?.substringAfter("Shaders ", "").orEmpty()
+                    select(app, true, "Both samples passed in ${seconds}s." + if (counts.isEmpty()) "" else " Shaders $counts.")
                     refreshExpiry()
                 } else {
                     release()
-                    select(app, false, "Vulkan check failed or timed out. Staying on CPU.")
+                    select(app, false, "$step (${seconds}s). ${issue ?: "Qwen model removed"}. Staying on CPU.")
                 }
             }
         }
@@ -111,7 +141,7 @@ internal object QwenWorker {
                 val ack = remote.request(prefix, 12000, prepare = true) { !current(app).enabled }
                 if (ack == null) {
                     release()
-                    select(app, false, "Vulkan could not load the model. Switched to CPU.")
+                    select(app, false, "${remote.failure ?: "Vulkan could not load the model"}. Switched to CPU.")
                     return false
                 }
                 val draft = ack.singleOrNull() == '2'.code.toByte()
@@ -158,7 +188,7 @@ internal object QwenWorker {
                 if (cancelled() || !current(app).enabled) return@submit null
                 if (result.isNullOrEmpty()) {
                     release()
-                    select(app, false, "Vulkan did not finish. Switched to CPU for future dictation.")
+                    select(app, false, "${remote.failure ?: "Vulkan did not finish"}. Switched to CPU for future dictation.")
                     return@submit null
                 }
                 return@submit result

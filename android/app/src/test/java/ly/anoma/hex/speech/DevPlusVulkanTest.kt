@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusVulkanTest {
+    @Test fun reportStageAndKeepTheFullFiveMinuteBudget() {
+        assertEquals(300_000L, VulkanCheck.BUDGET_MS)
+        assertNull(VulkanCheck.failure { text, _ -> text })
+        assertEquals("Intelligent produced no output", VulkanCheck.failure { _, _ -> null })
+        assertEquals("Rambler changed the fixed test sentence",
+            VulkanCheck.failure { text, ramble -> if (ramble) "Ottawa." else text })
+    }
+
     @Test fun requireBothKnownResults() {
         val modes = mutableListOf<Boolean>()
         assertTrue(VulkanCheck.passes { text, ramble -> modes.add(ramble); text })

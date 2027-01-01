@@ -3,7 +3,8 @@ package ly.anoma.hex
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import java.util.concurrent.Executors
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ly.anoma.hex.speech.*
@@ -45,12 +46,15 @@ import ly.anoma.hex.typing.TypingBenchmark
                 val backend = state ?: remember(app) { QwenWorker.current(app) }
                 Rule()
                 when {
-                    backend.testing -> Entry("Testing Vulkan", "Checking two sample transcripts. Allow up to 90 seconds. Dictation uses Smart during the test.",
-                        "Cancel", { QwenWorker.useCpu(app) }, noteLines = 5)
+                    backend.testing -> {
+                        val progress by QwenWorker.testStatus.collectAsState()
+                        Entry("Testing Vulkan", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
+                            "Cancel", { QwenWorker.useCpu(app) }, noteLines = Int.MAX_VALUE)
+                    }
                     backend.enabled -> Entry("Qwen on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
-                        "Use CPU", { QwenWorker.useCpu(app) }, noteLines = 4)
-                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Test two fixed samples and switch to GPU only if both pass." },
-                        "Test Vulkan", { QwenWorker.test(app) }, noteLines = 4)
+                        "Use CPU", { QwenWorker.useCpu(app) }, noteLines = Int.MAX_VALUE)
+                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Allow up to 5 minutes. Both fixed samples must pass." },
+                        "Test Vulkan", { QwenWorker.test(app) }, noteLines = Int.MAX_VALUE)
                 }
                 if (confirm) {
                     Rule()
@@ -75,12 +79,15 @@ import ly.anoma.hex.typing.TypingBenchmark
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var note by remember { mutableStateOf("Compare both CPU paths using fixed English samples. No typing history is read.") }
+    var note by remember { mutableStateOf("Test fixed English samples and save the faster CPU path for short and long predictions.") }
     val test: () -> Unit = {
         busy = true
         scope.launch {
             try {
-                note = withContext(Dispatchers.Default) { TypingBenchmark.run(app.assets) }
+                // Release the benchmark's thread-local native helpers when the test ends.
+                note = Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { worker ->
+                    withContext(worker) { TypingBenchmark.run(app) }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
