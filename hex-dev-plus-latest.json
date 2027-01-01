@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.16",
-  "source": "746107d2b220527e7a74e929fe2705e8a614b5f8",
-  "previous": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
-  "plus": "b7444364b8caefcb7b196baf4e75378ff147d6d8",
-  "previous_plus": "6a40ce0d9b6c985844c27a530117b57bc90f81c5",
-  "inputs": "3b650791e291a4379108ea0e26e7f69a9721615643a30ebff084d81dfdb55f10",
-  "previous_inputs": "38ba7dd147fadee3fa8ff5309c5eb800a7b01828154a563bd763b93528076a1f",
-  "run_id": 53102846561,
-  "nightly_number": 19,
-  "run_number": 16,
-  "artifact_id": 18387383076,
-  "version_code": 21,
+  "version": "0.2.4-dev-plus.17",
+  "source": "dd308a1fae9b7b6417a87323ec1ebfff470d421c",
+  "previous": "746107d2b220527e7a74e929fe2705e8a614b5f8",
+  "plus": "dfcf37b3ca269f6af0d4856920d65fffcce3e537",
+  "previous_plus": "b7444364b8caefcb7b196baf4e75378ff147d6d8",
+  "inputs": "17c003a99b61458d0f0a19eccf9d0c8916a809ddcf6a9c581d24dab36a0e807a",
+  "previous_inputs": "3b650791e291a4379108ea0e26e7f69a9721615643a30ebff084d81dfdb55f10",
+  "run_id": 53107649394,
+  "nightly_number": 20,
+  "run_number": 17,
+  "artifact_id": 18389722586,
+  "version_code": 22,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53102846561/artifacts/18387383076",
-  "sha256": "94aa3f14892c3e7d2f6907051ba648a5d6462b5cb6c904a5d94fb23981ce05aa",
-  "created_at": "2027-01-01T07:11:33Z",
-  "expires_at": "2027-01-15T07:11:31Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53107649394/artifacts/18389722586",
+  "sha256": "b6c0526c0f2f113f88f9a616297b894c1be8df247b3e5abb6d0fd5bdd09aed65",
+  "created_at": "2027-01-01T08:02:52Z",
+  "expires_at": "2027-01-15T08:02:48Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "b7444364b8caefcb7b196baf4e75378ff147d6d8",
-      "title": "Accelerate S1-mini with speculative Vulkan, tuned ARM kernels, earlier pauses and opt-in Hexagon v81"
+      "commit": "dfcf37b3ca269f6af0d4856920d65fffcce3e537",
+      "title": "Offer copied images and recent screenshots in Hex, and simplify Dictation controls"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-21-18387383076/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-22-18389722586/Hex-Dev-Plus.apk"
 }
