@@ -118,11 +118,15 @@
     <string name="keyboard_menu_clipboard">Clipboard</string>
     <string name="keyboard_paste_copied">Paste “%1$s”</string>
     <string name="keyboard_menu_volume">Volume</string>
+    <string name="keyboard_paste_image">Paste image</string>
+    <string name="keyboard_paste_screenshot">Paste screenshot</string>
+    <string name="keyboard_image_unavailable">Can’t paste this image here</string>
+    <string name="keyboard_clipboard_images_empty">Copied text and images appear here for an hour</string>
     <string name="keyboard_clipboard_empty">Text you copy shows here for an hour</string>
     <string name="keyboard_clipboard_hint">Tap to paste, hold to pin or delete</string>
     <plurals name="keyboard_clipboard_clear_confirm">
-        <item quantity="one">Clear %d copied text? Pinned ones stay.</item>
-        <item quantity="other">Clear %d copied texts? Pinned ones stay.</item>
+        <item quantity="one">Clear %d copied item? Pinned ones stay.</item>
+        <item quantity="other">Clear %d copied items? Pinned ones stay.</item>
     </plurals>
     <string name="keyboard_clipboard_pin">Pin</string>
     <string name="keyboard_clipboard_unpin">Unpin</string>
@@ -132,8 +136,8 @@
     <string name="keyboard_clipboard_clear">Clear</string>
     <string name="keyboard_clipboard_delete_all">Delete all</string>
     <plurals name="keyboard_clipboard_delete_all_confirm">
-        <item quantity="one">Delete %d copied text, pinned included?</item>
-        <item quantity="other">Delete all %d copied texts, pinned ones too?</item>
+        <item quantity="one">Delete %d copied item, pinned included?</item>
+        <item quantity="other">Delete all %d copied items, pinned ones too?</item>
     </plurals>
     <string name="keyboard_menu_automatic">Automatic</string>
     <string name="keyboard_paste_english">Paste in English</string>

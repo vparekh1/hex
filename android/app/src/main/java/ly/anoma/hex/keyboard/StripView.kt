@@ -104,12 +104,13 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     // Labs › Keyboard › Offer what I just copied: the text copied in the last 2 minutes, once, in the tools' place.
     private val copyRow = LinearLayout(context)
     private val copyChip = TextView(context)
+    private val copyImage = ImageView(context)
     private val copyClose = FrameLayout(context)
     // Labs › Keyboard › Offer links, emails and codes: the part of that text worth pasting by itself, before its chip.
     private val copyPartChip = TextView(context)
     private var copyPart: String? = null
     private var copyParts = false
-    private var copy: CopiedText? = null
+    private var copy: ClipboardItem? = null
     private val copyExpired = Runnable { update() }
 
     private val well = FrameLayout(context)
@@ -232,16 +233,29 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_clipboard)?.mutate()?.apply {
                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
             }, null, null, null)
-            setOnClickListener { pasteCopy { it.text } }
+            setOnClickListener {
+                if (copy?.image == null) pasteCopy { it.text }
+                else {
+                    host.flushRollover()
+                    copy?.let { if (ime.pasteImage(it)) update() }
+                }
+            }
         }
         copyPartChip.setOnClickListener { pasteCopy { copyPart } }
         copyPartChip.visibility = GONE
         copyClose.apply {
             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
             addView(icon(R.drawable.ic_cancel), LayoutParams(dp(16), dp(16), Gravity.CENTER))
-            setOnClickListener { copy?.let { ClipboardHistory.offered(it.copiedAt); copy = null; copyPart = null; update() } }
+            setOnClickListener { copy?.let { ClipboardHistory.offered(it.copiedAt); update() } }
         }
         copyRow.gravity = Gravity.CENTER_VERTICAL
+        copyImage.apply {
+            visibility = GONE
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { copyChip.performClick() }
+        }
+        copyRow.addView(copyImage, LinearLayout.LayoutParams(dp(56), dp(38)))
         copyRow.addView(copyPartChip, LinearLayout.LayoutParams(0, dp(30), 1.5f).apply {
             marginStart = dp(4)
         })
@@ -492,8 +506,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val busy = !idle || choosing || show || chips || undo || noted || hint != holdHint
         // Suggestions taking the line (typing started) use up the copy it offered, as a tap or its ✕ does.
         if (show) copy?.let { ClipboardHistory.offered(it.copiedAt) }
-        val fresh = JustCopied.offer(enabled = ime.feedback.offerCopied, history = ime.feedback.clipboardHistory,
-            tools = ime.feedback.keyboardTools, busy = busy, secure = { ime.engine.secure }, fresh = { ClipboardHistory.fresh(context) })
+        val fresh = ime.recentCopy(busy)
         showCopy(fresh)
         val tools = if (fresh != null) emptyList() else KeyboardTools.tools(enabled = ime.feedback.keyboardTools,
             busy = busy, secure = { ime.engine.secure },
@@ -559,7 +572,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     }
     /** A tap on the copy's chip or on its part's: its [text] goes in, and the copy is used up. A letter
      * still held down types first, which may use the copy up itself. */
-    private fun pasteCopy(text: (CopiedText) -> String?) {
+    private fun pasteCopy(text: (ClipboardItem) -> String?) {
         host.flushRollover()
         val copied = copy ?: return
         val words = text(copied) ?: return
@@ -567,12 +580,12 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         ime.pasteCopied(words); update()
     }
     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
-    private fun showCopy(fresh: CopiedText?) {
+    private fun showCopy(fresh: ClipboardItem?) {
         // The text is searched once per copy, and only with the lab on.
         val parts = ime.feedback.offerCopiedParts
         if (fresh != copy || parts != copyParts) {
             copyParts = parts
-            copyPart = if (parts && fresh != null) CopiedParts.find(fresh.text) else null
+            copyPart = if (parts && fresh != null && fresh.image == null) CopiedParts.find(fresh.text) else null
             copyPart?.let {
                 copyPartChip.text = it
                 copyPartChip.contentDescription = context.getString(R.string.keyboard_paste_copied, it)
@@ -582,10 +595,17 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         if (fresh != copy) {
             removeCallbacks(copyExpired)
             copy = fresh
+            val image = fresh?.image
+            copyImage.visibility = if (image == null) GONE else VISIBLE
+            ClipboardImages.bind(copyImage, image)
             if (fresh != null) {
-                val label = JustCopied.label(fresh.text)
+                val label = when {
+                    image == null -> JustCopied.label(fresh.text)
+                    image.screenshot -> context.getString(R.string.keyboard_paste_screenshot)
+                    else -> context.getString(R.string.keyboard_paste_image)
+                }
                 copyChip.text = label
-                copyChip.contentDescription = context.getString(R.string.keyboard_paste_copied, label)
+                copyChip.contentDescription = if (image == null) context.getString(R.string.keyboard_paste_copied, label) else label
                 postDelayed(copyExpired, (fresh.copiedAt + JustCopied.FRESH_MS - System.currentTimeMillis()).coerceAtLeast(0) + 1)
             }
         }

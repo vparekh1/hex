@@ -225,7 +225,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
      * ([ly.anoma.hex.keyboard.ClipboardHistory]). Off by default; off, the clipboard is never read for it. */
     var clipboardHistory: Boolean
         get() = prefs.getBoolean(CLIPBOARD_HISTORY, false)
-        set(value) { prefs.edit().putBoolean(CLIPBOARD_HISTORY, value).apply() }
+        set(value) {
+            val edit = prefs.edit().putBoolean(CLIPBOARD_HISTORY, value)
+            if (!value) edit.remove(CLIPBOARD_IMAGES)
+            edit.apply()
+        }
+    // Record the opt-in time so enabling these labs never imports an existing image.
+    var clipboardImagesSince: Long
+        get() = prefs.getLong(CLIPBOARD_IMAGES, 0)
+        set(value) { prefs.edit().putLong(CLIPBOARD_IMAGES, value).apply() }
+    var screenshotsSince: Long
+        get() = prefs.getLong(SCREENSHOTS, 0)
+        set(value) { prefs.edit().putLong(SCREENSHOTS, value).apply() }
     /** Labs › Keyboard › Offer what I just copied: with Clipboard history and Keyboard tools on, the text copied in the
      * last 2 minutes shows once as a chip in the tools' place ([ly.anoma.hex.keyboard.JustCopied], #3188). Off by default. */
     var offerCopied: Boolean
@@ -440,6 +451,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         /** How many imported words are kept, saved with them. */
         const val IMPORTED_WORDS_COUNT = "importedWordsCount"
         const val PASSWORD_MANAGER_SUGGESTIONS = "passwordManagerSuggestions"
+        const val CLIPBOARD_IMAGES = "clipboardImagesSince"
+        const val SCREENSHOTS = "screenshotsSince"
         const val CLIPBOARD_HISTORY = "clipboardHistory"
         const val OFFER_COPIED = "offerCopied"
         const val OFFER_COPIED_PARTS = "offerCopiedParts"

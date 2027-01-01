@@ -8,6 +8,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.ViewCompat
@@ -22,9 +23,10 @@ import kotlin.math.roundToInt
  * too, and asks first as well. The tiles take the system's key colour, as the emoji panel does, whatever the key colours. */
 internal class ClipboardPage(private val context: Context, private val body: LinearLayout,
                              private val paste: (String) -> Unit, private val redraw: () -> Unit,
-                             private val deleteAll: () -> Boolean) {
+                             private val deleteAll: () -> Boolean, private val images: () -> Boolean,
+                             private val pasteImage: (ClipboardItem) -> Unit) {
     /** The text held for Pin and Delete, and whether Clear or Delete all is asking. All reset when the page opens. */
-    var holding: String? = null
+    var holding: ClipboardItem? = null
     var clearing = false
     var deletingAll = false
     private val density = context.resources.displayMetrics.density
@@ -33,9 +35,10 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
     private fun color(id: Int) = context.getColor(id)
 
     fun fill() {
-        val items = ClipboardHistory.items(context)
+        val includeImages = images()
+        val items = ClipboardHistory.items(context).filter { includeImages || it.image == null }
         if (items.isEmpty()) {
-            body.addView(text(s(R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
+            body.addView(text(s(if (includeImages) R.string.keyboard_clipboard_images_empty else R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
                 gravity = Gravity.CENTER; setPadding(dp(16f), dp(28f), dp(16f), dp(28f))
             }, LinearLayout.LayoutParams(-1, -2))
             return
@@ -56,7 +59,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
                 13f, 500, R.color.ink).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
             line.addView(action(R.string.keyboard_clipboard_cancel) { clearing = false; redraw() })
             line.addView(action(R.string.keyboard_clipboard_clear) {
-                ClipboardHistory.clearUnpinned(context); clearing = false; redraw()
+                ClipboardHistory.clearUnpinned(context, images()); clearing = false; redraw()
             })
         } else {
             line.addView(text(s(R.string.keyboard_clipboard_hint), 13f, 450, R.color.quiet).apply { maxLines = 2 },
@@ -76,7 +79,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
                 13f, 500, R.color.ink).apply { maxLines = 2 }, LinearLayout.LayoutParams(0, -2, 1f))
             line.addView(action(R.string.keyboard_clipboard_cancel) { deletingAll = false; redraw() })
             line.addView(action(R.string.keyboard_clipboard_delete) {
-                ClipboardHistory.clearAll(context); deletingAll = false; redraw()
+                ClipboardHistory.clearAll(context, images()); deletingAll = false; redraw()
             })
         } else line.addView(action(R.string.keyboard_clipboard_delete_all) {
             deletingAll = true; clearing = false; holding = null; redraw()
@@ -84,27 +87,33 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         body.addView(line, LinearLayout.LayoutParams(-1, -2))
     }
 
-    private fun tile(item: CopiedText) {
-        val held = item.text == holding
+    private fun tile(item: ClipboardItem) {
+        val held = item == holding
         val tile = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = keyShape(held)
         }
         val face = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), dp(10f), dp(12f), dp(10f)); minimumHeight = dp(44f)
-            isFocusable = true; contentDescription = item.text +
+            isFocusable = true; contentDescription = (if (item.image == null) item.text else s(R.string.keyboard_paste_image)) +
                 if (item.pinned) ", " + s(R.string.keyboard_clipboard_pinned) else ""
-            setOnClickListener { holding = null; clearing = false; deletingAll = false; paste(item.text) }
-            setOnLongClickListener { holding = if (held) null else item.text; clearing = false; deletingAll = false; redraw(); true }
+            setOnClickListener { holding = null; clearing = false; deletingAll = false; if (item.image == null) paste(item.text) else pasteImage(item) }
+            setOnLongClickListener { holding = if (held) null else item; clearing = false; deletingAll = false; redraw(); true }
             // TalkBack's actions in place of the hold.
             ViewCompat.addAccessibilityAction(this, s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)) { _, _ ->
-                ClipboardHistory.pin(context, item.text, !item.pinned); redraw(); true
+                ClipboardHistory.pin(context, item, !item.pinned); redraw(); true
             }
             ViewCompat.addAccessibilityAction(this, s(R.string.keyboard_clipboard_delete)) { _, _ ->
-                ClipboardHistory.delete(context, item.text); redraw(); true
+                ClipboardHistory.delete(context, item); redraw(); true
             }
         }
-        face.addView(text(ClipboardRules.preview(item.text), 15f, 450, R.color.ink).apply {
+        if (item.image != null) {
+            face.addView(ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_START
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                ClipboardImages.bind(this, item.image)
+            }, LinearLayout.LayoutParams(0, dp(88f), 1f))
+        } else face.addView(text(ClipboardRules.preview(item.text), 15f, 450, R.color.ink).apply {
             maxLines = if (held) 2 else 3; ellipsize = TextUtils.TruncateAt.END
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -118,9 +127,9 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             fun add(label: Int, act: () -> Unit) = actions.addView(action(label) { act(); holding = null; redraw() },
                 LinearLayout.LayoutParams(0, dp(44f), 1f))
             add(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin) {
-                ClipboardHistory.pin(context, item.text, !item.pinned)
+                ClipboardHistory.pin(context, item, !item.pinned)
             }
-            add(R.string.keyboard_clipboard_delete) { ClipboardHistory.delete(context, item.text) }
+            add(R.string.keyboard_clipboard_delete) { ClipboardHistory.delete(context, item) }
             add(R.string.keyboard_clipboard_cancel) { }
             tile.addView(View(context).apply { setBackgroundColor(color(R.color.rule)) },
                 LinearLayout.LayoutParams(-1, maxOf(1, dp(0.5f))).apply { marginStart = dp(12f); marginEnd = dp(12f) })

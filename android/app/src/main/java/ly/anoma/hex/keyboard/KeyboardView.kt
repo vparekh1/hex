@@ -70,6 +70,10 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     override fun shown(slots: List<Suggestion?>) = strip.suggestions(slots)
     override fun undoDictation(shown: Boolean) = strip.undo(shown)
     override fun toolsChanged() = strip.update()
+    fun clipboardChanged() {
+        strip.update()
+        if (menu.visibility == VISIBLE) menu.refreshClipboard()
+    }
     fun notice(notice: StripNotice?) = strip.notice(notice)
     /** The strip's notice showing now, if any. */
     val shownNotice get() = strip.shownNotice
@@ -116,6 +120,7 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     /** [configure] false: the caller sets typing up next (a new field), so the keys are drawn once. */
     fun closeMenu(configure: Boolean = true) {
         if (menu.visibility != VISIBLE) return
+        menu.releaseClipboard()
         menu.visibility = GONE; keys.visibility = VISIBLE
         strip.choosing = false; strip.menuClosed(); keys.refreshSpace()
         if (configure) ime.engine.configureTyping(keepWord = true)

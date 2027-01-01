@@ -832,6 +832,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     if (it) ClipboardHistory.begin(context) else ClipboardHistory.deleteAll(context)
                                 }
                                 Rule()
+                                if (BuildConfig.DEBUG) ClipboardImageRows(typing, revision, clipboardHistory)
                                 // Labs › Keyboard › Offer what I just copied: reads only what Clipboard history keeps.
                                 Toggle(stringResource(R.string.offer_copied), stringResource(R.string.offer_copied_detail),
                                     offerCopied, noteLines = Int.MAX_VALUE) { typing.offerCopied = it }

@@ -46,6 +46,14 @@ Open **Settings → Keyboard → Rejected corrections**. The list groups explici
 
 Enable **Save rejected spellings** on the review page to see both words for future undos. This is off by default. Hex stores only the count and a fingerprint by default. When enabled, the words, language and time of the latest rejection are encrypted on this device with an Android Keystore key. Turning it off removes the encrypted labels. Passwords and fields that forbid learning are excluded. Entries without a readable label still appear with their count. For an earlier English rejection, enter both spellings in the lookup fields to find and restore just that pair.
 
+## Paste pictures
+
+In **Settings → Labs → Keyboard**, turn on **Clipboard history**, then **Clipboard images**. Copy an image in another app. In a field that accepts that image format, tap the thumbnail or **Paste image** in the idle strip. The offer lasts two minutes. In **Hex menu → Clipboard**, hold a picture to pin or delete it. Unpinned items disappear after an hour. The limits of 20 recent items and 20 pins include both text and images. Disabling image history removes the stored images, including pins.
+
+Hex needs a readable Android image clip. A copied link stays a link. Hex skips copies flagged sensitive, password and no-learning fields, files over 12 MiB, and images over 64 megapixels. Images stay in private storage excluded from backup. An explicit tap grants the receiving app access to one image. No gallery permission is needed to paste a copied picture.
+
+**Suggest screenshots** is separate. Allow full photo access for Android to make newly captured screenshots available. With a compatible editor open, Hex checks recent MediaStore entries in standard screenshot locations. Only captures after opt-in and less than two minutes old qualify. Taking a screenshot does not add it to Hex history. The original stays in your gallery when the suggestion expires. Selected-photo access alone cannot automatically include new screenshots.
+
 ## Choose a cleanup mode
 
 In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and tap **Keyboard cleanup**. You can also choose **Cleanup mode** from the keyboard menu. The keyboard shortcut turns on cleanup. Select English and a style other than Verbatim. Only English keyboard dictation uses the added models. Verbatim, translation, other languages and non-keyboard recording retain their existing behavior.
@@ -59,17 +67,13 @@ For the last two modes, tap **Download** in Dictation once. This fetches the [62
 
 The keyboard preloads weights while recording. S1-mini has 2,048 context tokens, up to 1,024 generated tokens and a 12-second rewrite budget per backend per section on Android. Missing weights, low memory, overly long input, timeout or a rejected rewrite leave the Smart result intact. The keyboard then applies your style and vocabulary. The S1-mini worker releases the model after a minute of inactivity. The settings row shows the last S1-mini result status without any transcript.
 
-## Long dictation and CPU test
+## Long dictation
 
 Dev Plus records up to 30 minutes. During English keyboard dictation with Intelligent or Rambler, Hex can send completed sections for transcription and cleanup at a 480 ms pause after five seconds. All modes still prefer a 400 ms pause after 24 seconds or a quiet point between 27 and 30 seconds of continuous speech. Continuous speech can split a word. Text is inserted together after Stop, in order, once the tail and queued work finish. Cancel discards the entire session. No audio is written to storage. Each section has independent cleanup context, so review the joins before sending.
 
-**Settings → Dictation → S1-mini CPU benchmark → Test** runs ten fixed 70-word English sections through the installed CPU model and tests Intelligent on two short prompts. It simulates 140 words per minute in continuous 30-second sections, without early pauses and without waiting in real time. The 2-, 3- and 5-minute estimates subtract the processing time that fits while you speak. They include remaining S1-mini work and exclude speech recognition, Smart cleanup and UI time. The report counts accepted results, key detail checks, word counts and fallbacks. These checks do not measure overall editing quality. Testing leaves the chosen backend unchanged.
+## Optional accelerators
 
-**Tune S1-mini CPU → Tune** runs two fixed 70-word samples with three, four and six threads, reversing the order on the second pass. It saves the fastest average rewrite time after prefill only if every attempt finishes, passes the transcript guard and retains the sample's key detail. Cancel or a failed check keeps the previous setting. The CPU benchmark identifies the active kernel and thread limit. Android can further restrict which cores the app may use.
-
-## Optional accelerator comparison
-
-CPU is the default. Stay on CPU if GPU use has caused a display blackout. Under **Settings → Dictation**, choose **Test** beside one of these options. A successful test selects that mode for dictation. **Use CPU** switches back at any time.
+CPU is the default. Stay on CPU if GPU use has caused a display blackout. Under **Settings → Dictation**, choose **Enable** beside one of these options. A successful test selects that mode for dictation. **Use CPU** switches back at any time.
 
 * **Vulkan** keeps the single-token GPU decoder for comparison.
 * **Vulkan fast** enables speculative verification on the GPU. Both Vulkan modes keep the Adreno 840 prompt batch limit and synchronize between batches.
@@ -77,9 +81,7 @@ CPU is the default. Stay on CPU if GPU use has caused a display blackout. Under 
 
 Keep Settings open for up to five minutes. Each mode has a separate verification record tied to the firmware. The model must preserve a time and negation, reproduce a question exactly and pass the normal transcript checks on a 70-word section under the dictation deadline. A failed test leaves CPU selected. During a test, dictation uses Smart.
 
-**S1-mini CPU vs the selected accelerator → Compare** runs the same ten fixed sections on CPU, unloads the model, then repeats them on the selected accelerator. It reports estimated waits after Stop at two, three and five minutes, model load time and total processing time. It skips speed claims for intervals with failed text checks. A service failure ends the comparison and shows the CPU results and error. Benchmarking never retries failed accelerator samples on CPU. Compare starts with CPU each time, so let the phone cool between tests.
-
-The ARM64 libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). CPU inference checks the hardware flags for INT8 matrix multiplication, dot products and FP16 before loading an optimized variant. The worker reuses its thread pool, caps single-token work at four threads and uses up to six for batches on Snapdragon 8 Elite Gen 5. If core frequencies are available it prefers the fastest permitted cores, restoring the caller's affinity when done.
+Saved CPU tuning continues to apply. The ARM64 libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). CPU inference checks the hardware flags for INT8 matrix multiplication, dot products and FP16 before loading an optimized variant. The worker reuses its thread pool, caps single-token work at four threads and uses up to six for batches on Snapdragon 8 Elite Gen 5. If core frequencies are available it prefers the fastest permitted cores, restoring the caller's affinity when done.
 
 The Vulkan and Hexagon services each run in their own private process. The Hexagon host library links directly to Android's optional vendor driver. Only the v81 DSP program built from pinned sources is staged from the signed APK into private storage. The link-time import library never ships. A missing driver, timeout or dead service during dictation switches to CPU and retries the same section once, with up to 12 additional seconds. Cancellation prevents a retry. Invalid rewrites leave the Smart result intact.
 
@@ -143,7 +145,7 @@ adb logcat -v raw -T "$(adb shell date +%s).000" -s HexDevPlus:D > optimized.log
 python3 android/devplus/smoke/compare.py Intelligent baseline.log optimized.log
 ```
 
-Check `Smart fp16=true` during optimized startup, the CPU benchmark’s kernel label and `adreno840=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and S1-mini waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
+Check `Smart fp16=true` during optimized startup and `adreno840=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and S1-mini waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
 
 For Linux smoke tests run the following from android/devplus after the release build above. Both precision paths use the same bundled model. Host timings do not predict Android performance.
 

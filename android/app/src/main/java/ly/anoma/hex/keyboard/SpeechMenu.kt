@@ -30,7 +30,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     private var page = Page.Home
     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
-        deleteAll = { ime.feedback.clipboardDeleteAll })
+        deleteAll = { ime.feedback.clipboardDeleteAll },
+        images = { ime.imageField && ime.feedback.clipboardImagesSince > 0 },
+        pasteImage = { if (ime.pasteImage(it)) close() })
     private var direct = false
     private val prefs get() = ime.preferences
     init { addView(body); isFillViewport = true }
@@ -56,6 +58,16 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     }
     /** More characters came from a key, so going back leaves the menu. */
     fun back() { if (page == Page.Home || page == Page.Accents || page == Page.Clipboard && direct) close() else home() }
+    fun releaseClipboard() {
+        if (page == Page.Clipboard) {
+            clipboard.holding = null
+            body.removeAllViews()
+        }
+    }
+    fun refreshClipboard() {
+        if (page != Page.Clipboard) return
+        if (ime.engine.secure || !ime.feedback.clipboardHistory) close() else show(Page.Clipboard)
+    }
     fun clipboardPage(direct: Boolean) {
         this.direct = direct; clipboard.holding = null; clipboard.clearing = false; clipboard.deletingAll = false; show(Page.Clipboard)
     }

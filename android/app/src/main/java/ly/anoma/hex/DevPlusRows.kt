@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
 import ly.anoma.hex.typing.TypingPreferences
+import ly.anoma.hex.keyboard.ClipboardHistory
+import ly.anoma.hex.keyboard.ScreenshotRules
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.Executors
@@ -47,14 +49,11 @@ import ly.anoma.hex.typing.TypingBenchmark
             installed -> {
                 Entry("S1-mini by Superwhisper", "Verified 6-bit model. Runs on this device. " + status,
                     if (confirm) "Cancel" else "Remove", { confirm = !confirm }, titleLines = 3, noteLines = Int.MAX_VALUE)
-                val running by S1Worker.benchmark.collectAsState()
                 val state by S1Worker.backend.collectAsState()
                 val backend = state ?: remember(app) { S1Worker.current(app) }
                 Rule()
                 val engine = backend.engine.label
                 when {
-                    running != null -> Entry("S1-mini on $engine",
-                        "Dictation uses Smart during the test.", titleLines = 2, noteLines = 3)
                     backend.testing -> {
                         val progress by S1Worker.testStatus.collectAsState()
                         Entry("Testing $engine", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
@@ -66,7 +65,7 @@ import ly.anoma.hex.typing.TypingBenchmark
                         "CPU is the default. Each accelerator must pass three checks before use."
                     }, noteLines = Int.MAX_VALUE)
                 }
-                if (!backend.testing && running == null) {
+                if (!backend.testing) {
                     for (target in S1Engine.entries) {
                         if (target == S1Engine.Cpu || target == backend.engine) continue
                         if (target == S1Engine.Hexagon && !S1Worker.elite) continue
@@ -76,40 +75,7 @@ import ly.anoma.hex.typing.TypingBenchmark
                             else -> "Conservative GPU mode. Generates one token at a time. Avoid if your display has gone black during GPU use."
                         }
                         Rule()
-                        Entry(target.label, detail, "Test", { S1Worker.test(app, target) }, titleLines = 2, noteLines = 7)
-                    }
-                }
-                if (!backend.testing) {
-                    for (kind in S1Worker.Benchmark.entries) {
-                        val result by kind.result.collectAsState()
-                        val compare = kind == S1Worker.Benchmark.Compare
-                        val tune = kind == S1Worker.Benchmark.Tune
-                        val title = when {
-                            tune -> "Tune S1-mini CPU"
-                            compare -> "S1-mini CPU vs " + if (backend.enabled) engine else "Vulkan"
-                            else -> "S1-mini CPU benchmark"
-                        }
-                        Rule()
-                        val needsTest = compare && !backend.enabled
-                        val note = when {
-                            needsTest -> "Test an accelerator above to compare it with CPU."
-                            result.isNotBlank() -> result
-                            tune -> "Try 3, 4 and 6 threads on fixed text. Save the fastest setting for CPU cleanup."
-                            compare -> "Compare the wait after Stop for the same 2, 3 and 5 minutes of English dictation. Uses fixed text, no microphone."
-                            else -> "Estimate the wait after 2, 3 and 5 minutes of English dictation with Rambler. Uses fixed text, no microphone."
-                        }
-                        val label = when {
-                            running == kind -> "Cancel"
-                            compare -> "Compare"
-                            tune -> "Tune"
-                            else -> "Test"
-                        }
-                        val action: (() -> Unit)? = when {
-                            running == kind -> S1Worker::cancelBenchmark
-                            running != null || needsTest -> null
-                            else -> { { S1Worker.startBenchmark(app, kind) } }
-                        }
-                        Entry(title, note, label, action, titleLines = 3, noteLines = Int.MAX_VALUE)
+                        Entry(target.label, detail, "Enable", { S1Worker.test(app, target) }, titleLines = 2, noteLines = 7)
                     }
                 }
                 if (confirm) {
@@ -175,4 +141,36 @@ import ly.anoma.hex.typing.TypingBenchmark
         if (!on || allowed) typing.swipeContacts = on
         else permission.launch(Manifest.permission.READ_CONTACTS)
     }
+}
+
+@Composable internal fun ClipboardImageRows(typing: TypingPreferences, revision: Int, history: Boolean) {
+    val app = LocalContext.current.applicationContext
+    val images = remember(revision) { typing.clipboardImagesSince > 0 }
+    val screenshots = remember(revision) { typing.screenshotsSince > 0 }
+    if (history) {
+        Toggle("Clipboard images", "Show copied pictures in the strip for 2 minutes and keep them in Clipboard for an hour unless pinned. Skips sensitive copies. Turning this off deletes saved pictures.",
+            images, noteLines = Int.MAX_VALUE) { on ->
+            typing.clipboardImagesSince = if (on) System.currentTimeMillis() else 0L
+            if (!on) ClipboardHistory.removeImages(app)
+        }
+        Rule()
+    }
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val granted = ScreenshotRules.allowed(app)
+        typing.screenshotsSince = if (granted) System.currentTimeMillis() else 0L
+        denied = !granted
+    }
+    val allowed = ScreenshotRules.allowed(app)
+    Toggle("Suggest screenshots", if (denied || (screenshots && !allowed))
+        "Allow all photos in Android app permissions for new screenshots to appear. You can still paste copied images without photo access."
+        else "Offer screenshots taken in the last 2 minutes in compatible apps. Requires access to all photos to find new screenshots. Hex checks recent screenshots on this phone and keeps them out of history.",
+        screenshots && allowed, noteLines = Int.MAX_VALUE) { on ->
+        denied = false
+        if (!on || allowed) typing.screenshotsSince = if (on) System.currentTimeMillis() else 0L
+        else permission.launch(if (android.os.Build.VERSION.SDK_INT >= 34)
+            arrayOf(ScreenshotRules.permission, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            else arrayOf(ScreenshotRules.permission))
+    }
+    Rule()
 }
