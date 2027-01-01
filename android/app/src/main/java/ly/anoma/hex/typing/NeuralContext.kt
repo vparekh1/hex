@@ -8,7 +8,9 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
     fun interface Predictor { fun predict(text: String): TypingScores }
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Hex typing") }
-    private class Request(val key: String, val language: String)
+    private class Request(val key: String, val language: String) {
+        var followUp: ((TypingScores, Predictor) -> Unit)? = null
+    }
     private var language = ""
     private var latest: Request? = null
     private var ready: TypingScores? = null
@@ -39,12 +41,22 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         schedule()
     }
 
+    /** At most one optional follow-up. Even a cache hit runs it off the IME thread.
+     * A new boundary cancels remaining speculative evaluations. */
+    @Synchronized fun atBoundary(text: String, work: (TypingScores, Predictor) -> Unit) {
+        val request = latest ?: return
+        if (closed || request.key != key(text) || request.language != "en") return
+        request.followUp = work
+        schedule()
+    }
+
     private fun schedule() {
         if (running) return
         running = true
         worker.execute(::drain)
     }
 
+    private class Stale : Exception()
     private fun drain() {
         while (true) {
             val request = synchronized(this) {
@@ -54,14 +66,22 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
             try {
                 val model = network ?: load(request.language).also { network = it }
                 if (synchronized(this) { latest !== request }) continue
-                val result = model.predict(request.key)
-                synchronized(this) {
-                    if (latest === request) {
+                val result = synchronized(this) { ready.takeIf { latest === request } } ?: model.predict(request.key)
+                val work = synchronized(this) {
+                    if (latest !== request) null else {
                         ready = result
-                        running = false
-                        return
+                        val task = request.followUp
+                        request.followUp = null
+                        if (task == null) { running = false; return }
+                        task
                     }
-                }
+                } ?: continue
+                try {
+                    work(result, Predictor { text ->
+                        if (synchronized(this) { latest !== request }) throw Stale()
+                        model.predict(key(text))
+                    })
+                } catch (_: Stale) { /* superseded during a repair */ }
             } catch (e: Throwable) {
                 if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
                 // An absent ABI, asset or memory must never prevent ordinary typing.

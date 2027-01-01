@@ -25,6 +25,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var smartContext: Boolean
         get() = prefs.getBoolean("smartContext", false)
         set(value) { prefs.edit().putBoolean("smartContext", value).apply() }
+    var neuralNext: Boolean
+        get() = prefs.getBoolean("neuralNext", false)
+        set(value) { prefs.edit().putBoolean("neuralNext", value).apply() }
+    var neuralRepair: Boolean
+        get() = prefs.getBoolean("neuralRepair", false)
+        set(value) { prefs.edit().putBoolean("neuralRepair", value).apply() }
+    var liveWords: Boolean
+        get() = prefs.getBoolean("liveWords", false)
+        set(value) { prefs.edit().putBoolean("liveWords", value).apply() }
+    var gifKeyboard: Boolean
+        get() = prefs.getBoolean("gifKeyboard", false)
+        set(value) { prefs.edit().putBoolean("gifKeyboard", value).apply() }
     var swipeContacts: Boolean
         get() = prefs.getBoolean("swipeContacts", false)
         set(value) { prefs.edit().putBoolean("swipeContacts", value).apply() }
@@ -429,6 +441,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(TEST_KEYBOARD_ON_HOME, false)
         set(value) { prefs.edit().putBoolean(TEST_KEYBOARD_ON_HOME, value).apply() }
 
+    val journal by lazy { TypingJournal.shared(prefs) }
     val rejections = RejectedCorrections(prefs)
     fun blocked(language: String, original: String, replacement: String) =
         rejections.blocked(language, original, replacement)

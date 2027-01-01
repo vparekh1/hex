@@ -876,8 +876,10 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         val height = upperHeight(current) + reach + extra + grow
         searchGrow = grow; searchStrip = extra
         // Labs › Keyboard › Emoji search: its bar takes the top of the panel, the grid the rest.
-        val bar = if (ime.feedback.emojiSearch) px(EmojiSearchBar.HEIGHT) else 0
+        val gifs = ime.feedback.gifKeyboard && ime.imageField
+        val bar = if (ime.feedback.emojiSearch || gifs) px(EmojiSearchBar.HEIGHT) else 0
         val bars = searchBar ?: if (bar > 0) EmojiSearchBar(context, quiet, caps.key) { beginSearch() }.also { searchBar = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, bar)) } else null
+        bars?.configure(ime.feedback.emojiSearch, gifs, host::openGifs)
         bars?.visibility = if (bar > 0) VISIBLE else GONE
         // Labs › Keyboard › Emoji favourites: one row of emoji above the grid, the panel's height unchanged; nothing to
         // offer yet, and the grid keeps the whole panel.

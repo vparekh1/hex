@@ -121,6 +121,8 @@
     <string name="keyboard_height_mid_tall">Mid-tall</string>
     <string name="keyboard_height_tall">Tall</string>
     <string name="keyboard_height_extra_tall">Extra tall</string>
+    <string name="typing_insights">Typing insights</string>
+    <string name="keyboard_gifs">GIFs</string>
     <string name="rejected_corrections">Rejected corrections</string>
     <string name="settings_autocorrect">Autocorrect</string>
     <string name="settings_autocorrect_detail">Fixes typos when you press space</string>

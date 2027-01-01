@@ -78,6 +78,30 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
                            val space: SpatialDecoder.Tap?, val reach: Double, val anchor: String)
     private var pending: Finished? = null
     private var finished: Finished? = null
+    var neuralWords: List<String> = emptyList()
+    var learnedFix: ((String) -> String?)? = null
+
+    fun liveReading(scores: TypingScores?): String? {
+        if (!spatial || literalOnly || standIn || model.language != "en" || protected() || blocked(token) ||
+            decoder.personal?.owns(token) == true || decoder.personal?.shortcut(token) != null) return null
+        val reading = LiveEnglish.read(model, token.lowercase(), taps, previous, suggestSwearWords, scores) ?: return null
+        return matchCase(token, reading)
+    }
+
+    fun repair(): EnglishRepair? {
+        val last = finished ?: return null
+        val evidence = last.taps ?: return null
+        if (model.language != "en" || literalOnly || protected() || last.typed != last.text ||
+            last.text.length !in 2..16 || last.text.drop(1).any { it !in 'a'..'z' } ||
+            last.text.lowercase() in shorthand || decoder.personal?.owns(last.text) == true ||
+            decoder.personal?.owns(token) == true || !before.endsWith(last.text + " ")) return null
+        val prefix = before.dropLast(last.text.length + 1)
+        val prev = model.context(previousWord(prefix))
+        val options = decoder.repairOptions(last.text.lowercase(), evidence, prev, suggestSwearWords)
+            .map { it.copy(text = matchCase(last.text, it.text)) }
+        return if (options.isEmpty()) null else EnglishRepair(prefix, last.text, token, options, model)
+    }
+
     var suggestSwearWords = false
         set(value) {
             if (value != field) { field = value; decision = null }
@@ -118,6 +142,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     /** Starts a word after `before`. The word a space just finished stays revisable only when
      * `before` is still the text it left; an empty `before` keeps it for the next call. */
     fun reset(before: String = "") {
+        neuralWords = emptyList()
         token = ""; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); personalized = false; decision = null; literalOnly = false
         physical = false; physicalFix = null
         lastScores = null; lastPersonal = null
@@ -137,7 +162,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
      * rest; nothing after a handle, path, number or a second space, or before a space is typed.
      * `before` is the text before the cursor; a bare word counts as one just finished. Capitalised
      * as shift would be, by default at a sentence's start. */
-    fun predictions(before: String, capitalize: Boolean? = null): List<String> {
+    fun predictions(before: String, capitalize: Boolean? = null, neural: List<String> = emptyList()): List<String> {
         if (standIn) return emptyList()
         val text = if (endsBareWord(before)) "$before " else before
         val words = when {
@@ -156,7 +181,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         }.orEmpty()
         val upper = addsCapitals && (capitalize ?: startsSentence(text))
         val out = ArrayList<String>(3)
-        for (w in words) {
+        val candidates = if (model.language == "en" && !startsSentence(text) && before.endsWith(' '))
+            neural + words else words
+        for (w in candidates) {
             val shown = if (upper) w.replaceFirstChar { it.uppercase() } else if (addsCapitals) displayed(w) else w.lowercase()
             if (out.none { it.equals(shown, ignoreCase = true) }) out.add(shown)
             if (out.size == 3) break
@@ -258,6 +285,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
                 !blocked(s)) pool.add(s)
         }
         fix?.let { pool.add(it) }
+        if (nearWords) personalFix()?.let(::add)
         near?.let {
             val s = if (lowered && decoder.personal?.owns(it) != true) it.lowercase(Locale.ROOT) else it
             if (pool.size < size && s != token && pool.none { p -> p.equals(s, ignoreCase = true) } && !blocked(s)) pool.add(s)
@@ -286,7 +314,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         for (s in short) add(s)
         // Your own words before the rest of the dictionary's (iOS lists UILexicon terms with them).
         for (w in personalCompletions) add(yours(w))
-        val limit = if (scores != null && token.length <= 3) 12 else 3
+        val extended = scores != null && neuralWords.isNotEmpty() && token.length <= 12
+        if (extended) for (word in neuralWords) if (word.startsWith(lower)) add(shown(word))
+        val limit = if (extended) 16 else if (scores != null && token.length <= 3) 12 else 3
         if (!standIn) for (w in model.completions(lower, suggestSwearWords, previous, limit)) add(shown(model.text(w)))
         if (readings && token.length < 3) read()
         if (scores != null) {
@@ -295,7 +325,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             }
             if (!literalOnly) for (id in model.nearby(lower, suggestSwearWords, previous)) add(shown(model.text(id)))
             val ranked = NeuralRanking.alternatives(scores, model, pool) {
-                it == fix || decoder.personal?.owns(it) == true || it == suggestOnly[lower]
+                it == fix || it == personalFix() || decoder.personal?.owns(it) == true || it == suggestOnly[lower]
             }
             if (ranked.isNotEmpty()) {
                 val choices = ranked.map { Suggestion(it, if (it == fix) Suggestion.Kind.Fix else Suggestion.Kind.Word) }
@@ -473,8 +503,17 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         if (token.firstOrNull()?.isUpperCase() == true && s.drop(1).none { it.isUpperCase() })
             s.replaceFirstChar { it.uppercase(Locale.ROOT) }
         else s
+    private fun personalFix(): String? {
+        if (standIn || literalOnly || protected() || model.language != "en" || blocked(token) ||
+            decoder.personal?.owns(token) == true || decoder.personal?.shortcut(token) != null) return null
+        val choice = learnedFix?.invoke(token) ?: return null
+        return choice.takeUnless { blocked(it) }?.let { matchCase(token, it) }
+    }
+
     /** What space puts in place of the word alone, or null. */
     fun replacement(): String? {
+        val learned = if (learnedFix != null) personalFix() else null
+        if (learned != null && !knows(token)) return learned
         val fix = withCapitals() ?: return null
         if (addsCapitals || token.any { it.isUpperCase() } || decoder.personal?.owns(fix) == true) return fix
         return fix.lowercase(Locale.ROOT).takeIf { it != token }

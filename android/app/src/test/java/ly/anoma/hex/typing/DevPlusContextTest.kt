@@ -270,6 +270,53 @@ class DevPlusContextTest {
         } finally { context.close() }
     }
 
+    @Test fun liveReadsOnlySpatialEnglishAndProtectsPersonalWords() {
+        val scores = TypingScores { spelling, _ -> if (spelling == "the") 0.1 else 16.0 }
+        val word = tap("In ", "yhe")
+        assertEquals("the", word.liveReading(scores))
+        decoder.personal = PersonalWords(model, listOf("yhe"), emptyMap())
+        assertNull(word.liveReading(scores))
+        assertNull(tap("In ", "lol").liveReading(scores))
+        assertNull(tap("In ", "the").liveReading(scores))
+    }
+
+    @Test fun repairUsesOwnTapsAndJointEvidence() {
+        val word = tap("I saw a ", "rail")
+        word.finish()
+        word.reset("I saw a rail ")
+        for (c in "wagging") {
+            val point = grid.centres.getValue(c)
+            word.letter(c.toString(), point.x, point.y, grid)
+        }
+        val repair = checkNotNull(word.repair())
+        fun evidence(margin: Double) = NeuralContext.Predictor { prefix ->
+            TypingScores { _, _ -> if (prefix.endsWith("rail")) 1.0 + margin else 1.0 }
+        }
+        assertNull(repair.choose(evidence(5.4)))
+        // Only 'tail' gets sufficient evidence, never a free-form rewrite.
+        assertEquals("tail", repair.choose(NeuralContext.Predictor { prefix ->
+            TypingScores { _, _ -> if (prefix.endsWith("tail")) 1.0 else 19.0 }
+        }))
+    }
+
+    @Test fun boundaryObserverDoesNotRunAnotherPredictionForACacheHit() {
+        val count = AtomicInteger()
+        val done = CountDownLatch(2)
+        val context = NeuralContext { NeuralContext.Predictor {
+            count.incrementAndGet()
+            TypingScores { _, _ -> 3.0 }
+        } }.forLanguage("en")
+        try {
+            context.prefetch("Hello ")
+            context.atBoundary("Hello ") { _, _ ->
+                done.countDown()
+                context.atBoundary("Hello ") { _, _ -> done.countDown() }
+            }
+            assertTrue(done.await(3, TimeUnit.SECONDS))
+            assertEquals(1, count.get())
+        } finally { context.close() }
+    }
+
     @Test fun releasedTokenizer() {
         assumeTrue(assets.isDirectory)
         val tokenizer = TypingTokens(File(assets, "tokens.bin").inputStream())
@@ -290,6 +337,13 @@ class DevPlusContextTest {
         }
         val cached = TypingNetwork(weights, tokens)
         val elite = TypingNetwork(weights, tokens, useElite = true)
+        val row = cached.predict("I want to")
+        val next = row.nextWords(model, "to", false)
+        assertTrue(next.toString(), next.size >= 3)
+        assertTrue(next.all { model.index(it) >= 0 && row.cost(it, model.unigramCost(model.index(it))) != null })
+        val word = tap("", "i")
+        assertEquals(next.take(3), word.predictions("I want to ", false, next).map { it.lowercase() })
+        assertEquals(word.predictions(""), word.predictions("", neural = next))
         // Replay an ambiguous gesture on an English QWERTY grid. A much
         // clearer path for the name must continue to win in the same context.
         val sentence = "It seems like it’s not"

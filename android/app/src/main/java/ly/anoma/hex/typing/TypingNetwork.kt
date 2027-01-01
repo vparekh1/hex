@@ -14,6 +14,7 @@ import kotlin.math.ln
 /** Negative log probability of a whole word after a space. Null keeps the dictionary score. */
 internal fun interface TypingScores {
     fun cost(word: String, unigram: Double): Double?
+    fun topWords(): List<String> = emptyList()
 }
 
 private const val VOCAB = 48128
@@ -24,6 +25,7 @@ internal class TypingTokens(source: InputStream) {
     private val bytes = IntArray(256)
     private val pairs = HashMap<Int, Int>(65536)
     private val words = HashMap<String, Int>()
+    private val spellings = arrayOfNulls<String>(VOCAB)
 
     init {
         DataInputStream(source.buffered()).use { input ->
@@ -36,7 +38,9 @@ internal class TypingTokens(source: InputStream) {
                 if (size > 0) {
                     val word = ByteArray(size)
                     input.readFully(word)
-                    words[word.decodeToString()] = id
+                    val spelling = word.decodeToString()
+                    words[spelling] = id
+                    if (spelling.all { it.isLetter() || it == '\'' }) spellings[id] = spelling
                 }
             }
         }
@@ -68,22 +72,42 @@ internal class TypingTokens(source: InputStream) {
         return intArrayOf(0) + ids.takeLast(31).toIntArray()
     }
 
-    fun scores(logs: FloatArray, first: Boolean = false) = TypingScores { word, unigram ->
-        // Reject pieces much more common than the word (e.g. a prefix of longer words).
-        fun probability(text: String): Double {
-            // The packed table has leading-space tokens. At line start use the
-            // unspaced encoding and only score words represented by one token.
-            val id = if (first) {
-                val ids = encode(text)
-                if (ids.size != 2) return 0.0
-                ids[1]
-            } else words[text] ?: return 0.0
-            if (id >= 260 && unigram - ln((id - 259).toDouble()) > 1.8) return 0.0
-            return exp(logs[id].toDouble())
+    fun scores(logs: FloatArray, first: Boolean = false): TypingScores = object : TypingScores {
+        // Called only on the prediction worker, once per requested boundary. Keep
+        // a small shortlist without sorting or boxing the entire vocabulary.
+        override fun topWords(): List<String> {
+            if (first) return emptyList()
+            val best = IntArray(48) { -1 }
+            for (id in 260 until VOCAB) {
+                if (spellings[id] == null || !logs[id].isFinite()) continue
+                if (best.last() >= 0 && logs[id] <= logs[best.last()]) continue
+                var i = best.lastIndex
+                while (i > 0 && (best[i-1] < 0 || logs[id] > logs[best[i-1]])) {
+                    best[i] = best[i-1]
+                    i--
+                }
+                best[i] = id
+            }
+            return best.asSequence().filter { it >= 0 }.map { spellings[it]!!.lowercase() }.distinct().take(24).toList()
         }
-        val capital = word.replaceFirstChar { it.uppercaseChar() }
-        val p = probability(word) + if (capital == word) 0.0 else probability(capital)
-        if (p > 0) -ln(p) else null
+
+        override fun cost(word: String, unigram: Double): Double? {
+            // Reject pieces much more common than the word (e.g. a prefix of longer words).
+            fun probability(text: String): Double {
+                // The packed table has leading-space tokens. At line start use the
+                // unspaced encoding and only score words represented by one token.
+                val id = if (first) {
+                    val ids = encode(text)
+                    if (ids.size != 2) return 0.0
+                    ids[1]
+                } else words[text] ?: return 0.0
+                if (id >= 260 && unigram - ln((id - 259).toDouble()) > 1.8) return 0.0
+                return exp(logs[id].toDouble())
+            }
+            val capital = word.replaceFirstChar { it.uppercaseChar() }
+            val p = probability(word) + if (capital == word) 0.0 else probability(capital)
+            return if (p > 0) -ln(p) else null
+        }
     }
 }
 

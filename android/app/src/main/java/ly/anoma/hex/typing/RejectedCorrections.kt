@@ -132,6 +132,6 @@ internal class RejectedCorrections(
                 generateKey()
             }
         }
-        private fun deviceKey(): SecretKey = deviceSecret
+        internal fun deviceKey(): SecretKey = deviceSecret
     }
 }

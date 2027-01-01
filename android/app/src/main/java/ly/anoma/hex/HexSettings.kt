@@ -64,7 +64,7 @@ import ly.anoma.hex.words.WordsStore
 
 private enum class Page(val title: Int) {
     Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
-    Labs(R.string.settings_labs), Rejections(R.string.rejected_corrections),
+    Labs(R.string.settings_labs), Rejections(R.string.rejected_corrections), Insights(R.string.typing_insights),
     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
     Styles(R.string.settings_style),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
@@ -75,7 +75,7 @@ private enum class Page(val title: Int) {
     val parent get() = when (this) {
         Diagnostics, KeyColors, HoldDelays, Holds, Sounds, HardwareShortcuts -> Labs
         Language, Styles, Replacements, WordsFile -> Dictation
-        Layout, Height, Rejections -> Keyboard
+        Layout, Height, Rejections, Insights -> Keyboard
         Policy, Licences -> Privacy
         Licence -> Licences
         else -> Home
@@ -470,6 +470,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
                             if (BuildConfig.DEBUG) {
                                 Rule()
+                                Entry("Typing insights", "Review your personalized English typing journal.", action = { open(Page.Insights) })
+                                Rule()
                                 Entry("Rejected corrections", "Review and restore corrections you undid.", action = { open(Page.Rejections) })
                             }
                             // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
@@ -524,6 +526,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                     Page.Feedback -> FeedbackForm(done = { open(Page.Home) })
                     Page.Diagnostics -> if (BuildConfig.DIAGNOSTICS) DiagnosticsPage()
+                    Page.Insights -> TypingInsightsPage(typing.journal, revision)
                     Page.Rejections -> RejectedCorrectionsPage(typing.rejections, revision)
                     Page.Replacements -> WordReplacementsPage(speech, words, revision)
                     Page.WordsFile -> WordsFilePage(speech, words, revision)
@@ -603,7 +606,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         }
                                     }
                                 }
-                                if (learnFixes || storedFixes) {
+                                if (learnFixes || storedFixes || (BuildConfig.DEBUG && typing.journal.enabled)) {
                                     Rule()
                                     if (forgetting) {
                                         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp)
@@ -614,7 +617,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             Action(stringResource(R.string.learn_fixes_cancel)) { forgetting = false }
                                             Action(stringResource(R.string.learn_fixes_delete_action)) {
                                                 fixStore.clear(); AdaptiveTouchStore.clear(context); typing.forgetFastTapsGain()
-                                                if (BuildConfig.DEBUG) typing.rejections.clear()
+                                                if (BuildConfig.DEBUG) { typing.rejections.clear(); typing.journal.clear() }
                                                 forgetting = false
                                             }
                                         }
@@ -791,9 +794,23 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         }
                                     }
                                     if (smartContext) {
+                                        Toggle("Neural next words", "Use the 38M model for three English suggestions after Space and longer completions.",
+                                            typing.neuralNext, noteLines = Int.MAX_VALUE) { typing.neuralNext = it }
+                                        Rule()
+                                        Toggle("Reconsider the previous word", "Let the next English word resolve ambiguous taps and missing apostrophes. Backspace undoes the change.",
+                                            typing.neuralRepair, noteLines = Int.MAX_VALUE) { typing.neuralRepair = it }
+                                        Rule()
+                                        Toggle("Live English autocorrect", "Show a likely reading before Space. Tap the original spelling or press Backspace to restore it. Requires spatial autocorrect.",
+                                            typing.liveWords, enabled = spatial, noteLines = Int.MAX_VALUE) { typing.liveWords = it }
+                                        Rule()
                                         SwipeContactsRow(typing, revision)
                                         Rule()
                                     }
+                                    Toggle("Personalized typing journal", "Learn repeated English fixes on this phone. Turning this off erases the journal. Review pairs under Keyboard › Typing insights.",
+                                        typing.journal.enabled, noteLines = Int.MAX_VALUE) { typing.journal.enabled = it }
+                                    Rule()
+                                    GifSettings(typing, revision)
+                                    Rule()
                                     if (smartContext && TypingNetwork.supportsElite("en", Build.SOC_MODEL)) {
                                         TypingSpeedRow()
                                         Rule()

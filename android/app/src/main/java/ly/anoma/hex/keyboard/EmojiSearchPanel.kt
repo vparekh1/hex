@@ -197,5 +197,25 @@ internal class EmojiSearchBar(context: Context, quiet: Int, fill: Int, open: () 
         setOnClickListener { open() }
     }
 
+    private val gif = TextView(context).apply {
+        text = context.getString(R.string.keyboard_gifs)
+        gravity = Gravity.CENTER
+        setTextColor(quiet)
+        useInter(600)
+        isFocusable = true
+    }.also { addView(it, LayoutParams(dp(68f), -1, Gravity.END)) }
+
+    fun configure(search: Boolean, gifs: Boolean, launch: () -> Unit) {
+        val pill = getChildAt(0)
+        pill.visibility = if (search) VISIBLE else GONE
+        isClickable = search
+        isFocusable = search
+        contentDescription = if (search) context.getString(R.string.emoji_search_hint) else null
+        (pill.layoutParams as LayoutParams).marginEnd = dp(if (gifs) 68f else 8f)
+        gif.visibility = if (gifs) VISIBLE else GONE
+        gif.setOnClickListener { launch() }
+        requestLayout()
+    }
+
     companion object { const val HEIGHT = 48f }
 }

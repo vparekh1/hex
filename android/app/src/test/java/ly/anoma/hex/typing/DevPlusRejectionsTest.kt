@@ -20,13 +20,53 @@ class DevPlusRejectionsTest {
     } as SharedPreferences.Editor
     private val prefs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
         when (method.name) {
-            "getBoolean", "getInt" -> data[args[0]] ?: args[1]
+            "getString", "getBoolean", "getInt" -> data[args[0]] ?: args[1]
             "getAll" -> data.toMap()
             "edit" -> editor
             else -> error(method.name)
         }
     } as SharedPreferences
     private val store = RejectedCorrections(prefs, Executor { it.run() }) { secret }
+
+    @Test fun journalLearnsConsistentSlipsAndForgetsWithoutRetainingPlaintext() {
+        fun open() = TypingJournal(prefs, Executor { it.run() }) { secret }
+        val journal = open()
+        journal.record("Ciry", "City")
+        assertTrue(data.isEmpty())
+        journal.enabled = true
+        journal.record("Sunda", "Saturday")
+        journal.record("exam", "example")
+        journal.record("my text", "my test")
+        assertTrue(journal.entries().isEmpty())
+        journal.record("Ciry", "City")
+        assertNull(journal.suggestion("ciry"))
+        journal.record("ciry", "city")
+        assertEquals("city", journal.suggestion("Ciry"))
+        assertFalse(data.toString().lowercase().contains("city"))
+        val loaded = open().also { it.warm() }
+        assertEquals(journal.entries(), loaded.entries())
+        loaded.record("ciry", "airy")
+        assertNull(loaded.suggestion("ciry"))
+        loaded.remove(loaded.entries().first { it.to == "airy" })
+        loaded.edit(loaded.entries().single(), "curl")
+        assertEquals("curl", loaded.suggestion("ciry"))
+        loaded.record("ciry", "curl", reject = true)
+        assertNull(loaded.suggestion("ciry"))
+        loaded.enabled = false
+        assertTrue(data.values.none { it is String })
+    }
+
+    @Test fun journalDisableInvalidatesQueuedWork() {
+        val pending = mutableListOf<Runnable>()
+        val journal = TypingJournal(prefs, Executor { pending.add(it) }) { secret }
+        journal.enabled = true
+        journal.record("teh", "the")
+        journal.enabled = false
+        journal.enabled = true
+        pending.forEach { it.run() }
+        assertTrue(journal.entries().isEmpty())
+        assertTrue(data.values.none { it is String })
+    }
 
     @Test fun oldCountsAreVisibleAndRestorableWithoutAnySpellings() {
         store.undo("en", "Jrllo", "Hello")

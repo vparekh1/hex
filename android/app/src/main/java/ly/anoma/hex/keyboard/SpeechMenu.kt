@@ -24,10 +24,12 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     private enum class Page(val title: Int) {
         Home(R.string.keyboard_menu), Cleanup(R.string.keyboard_menu_clean), Style(R.string.keyboard_menu_style), Language(R.string.keyboard_menu_language),
         NextDictation(R.string.keyboard_menu_next_dictation), Feedback(R.string.keyboard_menu_feedback),
-        Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard),
+        Accents(R.string.keyboard_menu_accents), Clipboard(R.string.keyboard_menu_clipboard), Gifs(R.string.keyboard_gifs),
     }
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var page = Page.Home
+    private val gifs by lazy { GifPage(ime, body, close) }
+    fun gifPage() { if (ime.feedback.gifKeyboard && ime.imageField) show(Page.Gifs) }
     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
         deleteAll = { ime.feedback.clipboardDeleteAll },
@@ -59,6 +61,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     /** More characters came from a key, so going back leaves the menu. */
     fun back() { if (page == Page.Home || page == Page.Accents || page == Page.Clipboard && direct) close() else home() }
     fun releaseClipboard() {
+        if (page == Page.Gifs) gifs.release()
         if (page == Page.Clipboard) {
             clipboard.holding = null
             body.removeAllViews()
@@ -74,6 +77,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
 
     private fun show(next: Page) {
         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
+        if (page == Page.Gifs) gifs.release()
         val again = next == Page.Clipboard && page == Page.Clipboard
         page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
         when (next) {
@@ -81,6 +85,8 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                 // Labs › Keyboard › Clipboard history; never in a password field.
                 if (ime.feedback.clipboardHistory && !ime.engine.secure)
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
+                if (ime.feedback.gifKeyboard && ime.imageField)
+                    row(s(R.string.keyboard_gifs), s(R.string.keyboard_menu_arrow)) { gifPage() }
                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
                 if (prefs.translation && prefs.translatable)
@@ -147,6 +153,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             }
             Page.Accents -> Unit
             Page.Clipboard -> clipboard.fill()
+            Page.Gifs -> gifs.open()
         }
     }
 

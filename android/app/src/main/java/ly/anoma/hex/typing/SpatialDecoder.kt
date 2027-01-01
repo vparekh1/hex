@@ -151,6 +151,16 @@ internal class SpatialDecoder(val model: TypingModel) {
     }
 
     private class State(val lo: Int, val hi: Int, val tap: Int, val edits: Int, val cost: Double)
+    fun repairOptions(typed: String, taps: List<Tap>, previous: Int, swears: Boolean): List<EnglishRepair.Option> {
+        val literal = taps.indices.sumOf { taps[it].cost[model.code(typed[it])] }
+        if (!literal.isFinite()) return emptyList()
+        return search(taps, 0, taps.size, 0, swears, previous).asSequence()
+            .filter { it.cost <= literal + 7.0 }
+            .map { EnglishRepair.Option(model.text(it.word), (it.cost - literal).coerceAtLeast(0.0)) }
+            .filter { it.text != typed && personal?.owns(it.text) != true }
+            .sortedBy { it.penalty }.take(4).toList()
+    }
+
     private data class Found(val word: Int, val cost: Double)
     // Keep at most 48 promising prefixes at each spelling depth. One extra, missing or
     // transposed letter is possible; an untyped apostrophe costs nothing.

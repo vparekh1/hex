@@ -87,7 +87,7 @@ import ly.anoma.hex.typing.RejectedCorrections
 private fun rejectionStatus(entry: RejectedCorrections.Entry) =
     if (entry.count == 1) "Rejected once · Still active" else "Rejected twice · Blocked"
 
-@Composable private fun SpellingField(title: String, value: String, change: (String) -> Unit) {
+@Composable internal fun SpellingField(title: String, value: String, change: (String) -> Unit) {
     val ink = colorResource(R.color.ink)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Label(title, muted = true, size = 13)
