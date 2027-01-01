@@ -34,6 +34,20 @@ internal object ClipboardRules {
     fun allowed(sensitive: Boolean, own: Boolean, secureField: Boolean, noLearning: Boolean) =
         !sensitive && !own && !secureField && !noLearning
 
+    /** A listener can report an undated new copy. On reopen we need a system
+     * timestamp to distinguish a missed copy from a cleared or pre-opt-in one. */
+    fun copyTime(timestamp: Long, now: Long, seen: Long, resume: Long, recovering: Boolean): Long? {
+        if (recovering && timestamp <= 0) return null
+        val at = if (timestamp > 0) timestamp else now
+        return at.takeIf { it > seen && it > resume && it <= now && now - it < LIFETIME_MS }
+    }
+
+    /** Some clipboard providers omit the timestamp on the returned payload.
+     * Only recover plain text in that case, after checking the live description
+     * again. Never treat a different dated clip as the one we asked for. */
+    fun matches(timestamp: Long, payload: Long, plainText: Boolean, stillCurrent: () -> Boolean) =
+        payload == timestamp || (plainText && timestamp > 0 && payload == 0L && stillCurrent())
+
     /** Only actual text. Never turn a link to an image into text. */
     fun keeps(text: String?, isText: Boolean, sensitive: Boolean, own: Boolean, secureField: Boolean, noLearning: Boolean) =
         isText && allowed(sensitive, own, secureField, noLearning) &&
@@ -96,7 +110,7 @@ internal object ClipboardRules {
 /** Whether Hex listens for copies at all: only while the lab is on. Off, the listener is never added and the
  * clipboard is never read, as before the lab existed; turning it off removes the listener and deletes every text. */
 internal class ClipboardKeeper(private val enabled: () -> Boolean, private val listen: (Boolean) -> Unit,
-                               private val read: () -> Unit, private val forget: () -> Unit) {
+                               private val read: (Boolean) -> Unit, private val forget: () -> Unit) {
     var listening = false
         private set
     /** The lab's setting, as Hex starts or as it changes. */
@@ -108,7 +122,7 @@ internal class ClipboardKeeper(private val enabled: () -> Boolean, private val l
         if (!on) forget()
     }
     /** Android announced a copy, or the keyboard opened on one it may have missed. */
-    fun copied() { if (listening && enabled()) read() }
+    fun copied(recovering: Boolean = false) { if (listening && enabled()) read(recovering) }
     /** The keyboard is going away: the listener goes, what was kept stays. */
     fun stop() { if (listening) { listening = false; listen(false) } }
 }
@@ -283,41 +297,53 @@ internal object ClipboardHistory {
         changed?.invoke()
     }
 
-    /** The primary clip changed, or the keyboard opened on one it may have missed. The clip itself is asked for only
-     * once its description allows keeping it. */
-    @Synchronized fun copied(context: Context, description: ClipDescription?, clip: () -> ClipData?,
-                             secureField: Boolean, noLearning: Boolean, imagesSince: Long = 0L) {
-        description ?: return
-        val at = description.timestamp.takeIf { it > 0 } ?: System.currentTimeMillis()
-        val items = items(context)
-        if (at <= seen) return
-        seen = at
-        val extras = description.extras
-        val isText = description.hasMimeType("text/*")
-        val sensitive = ClipboardRules.sensitive { extras?.getBoolean(it) == true }
-        val own = ClipboardRules.own { extras?.getBoolean(it) == true }
-        if (!ClipboardRules.allowed(sensitive, own, secureField, noLearning)) {
-            offered(at)
-            write(context)
-            changed?.invoke()
-            return
+    /** Returns true only for a transient read failure. Do not consume the
+     * timestamp until we actually have the clip or explicitly exclude it. */
+    @Synchronized fun copied(context: Context, description: ClipDescription, clip: () -> ClipData?,
+                             secureField: Boolean, noLearning: Boolean, imagesSince: Long,
+                             recovering: Boolean, resume: Long, current: () -> ClipDescription?): Boolean {
+        val now = System.currentTimeMillis()
+        val items = items(context, now)
+        val at = ClipboardRules.copyTime(description.timestamp, now, seen, resume, recovering) ?: return false
+        fun permitted(info: ClipDescription): Boolean {
+            val extras = info.extras
+            return ClipboardRules.allowed(ClipboardRules.sensitive { extras?.getBoolean(it) == true },
+                ClipboardRules.own { extras?.getBoolean(it) == true }, secureField, noLearning)
         }
-        val image = imagesSince > 0 && at > imagesSince && description.hasMimeType("image/*") &&
-            System.currentTimeMillis() - at in 0 until ClipboardRules.LIFETIME_MS
-        if (!isText && !image) { write(context); return }
-        // The system clipboard can change between reading the description and requesting the grant.
-        val data = clip()?.takeIf { it.itemCount > 0 && it.description.timestamp == description.timestamp &&
-            it.description.extras?.getBoolean(ClipboardRules.SENSITIVE) != true &&
-            it.description.extras?.getBoolean(ClipboardRules.OWN) != true }
-        val first = data?.getItemAt(0)
-        if (image && first?.uri != null) {
+        fun skip(privateCopy: Boolean): Boolean {
+            seen = at
+            if (privateCopy) offered(at)
+            write(context)
+            if (privateCopy) changed?.invoke()
+            return false
+        }
+        if (!permitted(description)) return skip(true)
+        val isText = description.hasMimeType("text/*")
+        val image = imagesSince > 0 && at > imagesSince && description.hasMimeType("image/*")
+        if (!isText && !image) return skip(false)
+        val data = clip() ?: return true
+        val info = data.description
+        if (!permitted(info)) return skip(true)
+        if (data.itemCount == 0) return true
+        val first = data.getItemAt(0)
+        val plain = isText && info.hasMimeType("text/*") && first.uri == null && first.text != null
+        if (!ClipboardRules.matches(description.timestamp, info.timestamp, plain) {
+                val live = current()
+                live != null && live.timestamp == description.timestamp && live.hasMimeType("text/*") && permitted(live)
+            }) return true
+
+        seen = at
+        if (image && info.hasMimeType("image/*") && first.uri != null) {
             importImage(context, checkNotNull(first.uri), at)
             write(context)
-            return
+            return false
         }
-        val text = first?.text?.toString()
-        if (!ClipboardRules.keeps(text, isText, sensitive, own, secureField, noLearning)) { write(context); return }
-        update(context, ClipboardRules.add(items, text!!, at))
+        // Never coerce a content URI to text.
+        val text = first.text?.toString()
+        if (!ClipboardRules.keeps(text, isText && info.hasMimeType("text/*"), false, false, secureField, noLearning))
+            return skip(false)
+        update(context, ClipboardRules.add(items, checkNotNull(text), at))
+        return false
     }
 
     /** Labs › Keyboard › Offer what I just copied: the newest copy already tapped, dismissed or typed past, in memory

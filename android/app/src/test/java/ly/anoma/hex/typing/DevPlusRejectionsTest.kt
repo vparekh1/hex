@@ -17,7 +17,7 @@ class DevPlusRejectionsTest {
     private val secret = KeyGenerator.getInstance("AES").generateKey()
     private val editor = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
         when (method.name) {
-            "putBoolean", "putInt", "putString" -> { data[args[0] as String] = args[1]; proxy }
+            "putBoolean", "putInt", "putLong", "putString" -> { data[args[0] as String] = args[1]; proxy }
             "remove" -> { data.remove(args[0]); proxy }
             "apply" -> null
             else -> error(method.name)
@@ -25,13 +25,27 @@ class DevPlusRejectionsTest {
     } as SharedPreferences.Editor
     private val prefs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
         when (method.name) {
-            "getString", "getBoolean", "getInt" -> data[args[0]] ?: args[1]
+            "getString", "getBoolean", "getInt", "getLong" -> data[args[0]] ?: args[1]
             "getAll" -> data.toMap()
             "edit" -> editor
             else -> error(method.name)
         }
     } as SharedPreferences
     private val store = RejectedCorrections(prefs, Executor { it.run() }) { secret }
+
+    @Test fun missedClipboardCallbacksCannotCrossAPrivateEditorOrImeRestart() {
+        val typing = TypingPreferences(prefs)
+        assertEquals(0L, typing.clipboardResume(false, 1L))
+        typing.clipboardHistory = true
+        val now = System.currentTimeMillis() + 50L
+        assertTrue(typing.clipboardResume(false, now) in 1L..now)
+        assertEquals(Long.MAX_VALUE, typing.clipboardResume(true, now))
+        val restarted = TypingPreferences(prefs)
+        assertEquals(now + 100, restarted.clipboardResume(false, now + 100))
+        assertEquals(now + 100, restarted.clipboardResume(false, now + 200))
+        restarted.clipboardHistory = false
+        assertEquals(0L, restarted.clipboardResume(false, now + 300))
+    }
 
     @Test fun journalLearnsConsistentSlipsAndForgetsWithoutRetainingPlaintext() {
         fun open() = TypingJournal(prefs, Executor { it.run() }) { secret }

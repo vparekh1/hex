@@ -58,6 +58,10 @@ Open **Settings → Keyboard → Rejected corrections**. The list groups explici
 
 Enable **Save rejected spellings** on the review page to see both words for future undos. This is off by default. Hex stores only the count and a fingerprint by default. When enabled, the words, language and time of the latest rejection are encrypted on this device with an Android Keystore key. Turning it off removes the encrypted labels. Passwords and fields that forbid learning are excluded. Entries without a readable label still appear with their count. For an earlier English rejection, enter both spellings in the lookup fields to find and restore just that pair.
 
+## Clipboard history
+
+With **Settings → Labs → Keyboard → Clipboard history** on, open **Hex menu → Clipboard** for copied text. If Android skips a notification while Hex is hidden, opening the keyboard checks the most recent system copy. Only a new timestamped item from the last hour can be recovered. Copied text works independently of image permissions and **Offer what I just copied**. Hex excludes copies marked sensitive, its own diagnostic and dictation copies, and copies made in private fields. Turning history off clears saved items, including pins.
+
 ## Paste pictures
 
 In **Settings → Labs → Keyboard**, turn on **Clipboard history**, then **Clipboard images**. Copy an image in another app. In a field that accepts that image format, tap the thumbnail or **Paste image** in the idle strip. The offer lasts two minutes. In **Hex menu → Clipboard**, hold a picture to pin or delete it. Unpinned items disappear after an hour. The limits of 20 recent items and 20 pins include both text and images. Disabling image history removes the stored images, including pins.

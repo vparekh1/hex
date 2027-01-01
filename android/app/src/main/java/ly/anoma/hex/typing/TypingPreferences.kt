@@ -244,10 +244,25 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var clipboardHistory: Boolean
         get() = prefs.getBoolean(CLIPBOARD_HISTORY, false)
         set(value) {
-            val edit = prefs.edit().putBoolean(CLIPBOARD_HISTORY, value)
-            if (!value) edit.remove(CLIPBOARD_IMAGES).remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME)
-            edit.apply()
+            val edit = prefs.edit()
+            if (!value) edit.remove(CLIPBOARD_IMAGES).remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME).remove(CLIPBOARD_RESUME)
+            else if (!clipboardHistory) edit.putLong(CLIPBOARD_RESUME, System.currentTimeMillis())
+            edit.putBoolean(CLIPBOARD_HISTORY, value).apply()
         }
+    /** A missed clipboard event in a private editor must stay private even
+     * after the keyboard exits or Android restarts the IME process. */
+    fun clipboardResume(restricted: Boolean, now: Long): Long {
+        if (!clipboardHistory) return 0L
+        val old = prefs.getLong(CLIPBOARD_RESUME, 0L)
+        val next = when {
+            restricted -> Long.MAX_VALUE
+            old == Long.MAX_VALUE -> now
+            else -> old
+        }
+        if (next != old) prefs.edit().putLong(CLIPBOARD_RESUME, next).apply()
+        return next
+    }
+
     // Record the opt-in time so enabling these labs never imports an existing image.
     var clipboardImagesSince: Long
         get() = prefs.getLong(CLIPBOARD_IMAGES, 0)
@@ -497,6 +512,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         private const val SCREENSHOT_RESUME = "screenshotResume"
         const val SCREENSHOT_HISTORY = "screenshotHistorySince"
         const val SCREENSHOTS = "screenshotsSince"
+        private const val CLIPBOARD_RESUME = "clipboardResume"
         const val CLIPBOARD_HISTORY = "clipboardHistory"
         const val OFFER_COPIED = "offerCopied"
         const val OFFER_COPIED_PARTS = "offerCopiedParts"

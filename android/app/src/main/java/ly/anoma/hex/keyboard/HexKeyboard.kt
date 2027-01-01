@@ -230,7 +230,7 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
         if (key == TypingPreferences.SCREENSHOTS || key == TypingPreferences.SCREENSHOT_HISTORY ||
             key == TypingPreferences.CLIPBOARD_IMAGES || key == TypingPreferences.CLIPBOARD_HISTORY) {
-            watchScreenshots()
+            syncClipboardAccess()
             view?.clipboardChanged()
         }
         if (key == TypingPreferences.OFFER_COPIED || key == TypingPreferences.CLIPBOARD_HISTORY ||
@@ -258,7 +258,10 @@ class HexKeyboard : InputMethodService() {
     private var screenshots: ScreenshotSuggestions? = null
     private var privateUntil = 0L
     internal val imageField get() = BuildConfig.DEBUG && !engine.secure && engine.learnsTyping
-    private fun watchScreenshots() {
+    private var clipboardResume = 0L
+    private fun syncClipboardAccess() {
+        clipboardResume = feedback.clipboardResume(inField && (engine.secure || !engine.learnsTyping),
+            System.currentTimeMillis())
         if (!BuildConfig.DEBUG) return
         val restricted = inField && !imageField
         val save = feedback.screenshotStart(restricted, System.currentTimeMillis())
@@ -301,7 +304,7 @@ class HexKeyboard : InputMethodService() {
     }
 
     private fun watchClipboard() {
-        watchScreenshots()
+        syncClipboardAccess()
         val watch = viewing && feedback.keyboardTools && bar == null
         if (watch == watchingClipboard) return
         watchingClipboard = watch
@@ -323,17 +326,23 @@ class HexKeyboard : InputMethodService() {
         ClipboardManager.OnPrimaryClipChangedListener { clipKeeper.copied() }
     private val clipKeeper: ClipboardKeeper = ClipboardKeeper(enabled = { feedback.clipboardHistory },
         listen = { on -> if (on) clipboard.addPrimaryClipChangedListener(clipCopied) else clipboard.removePrimaryClipChangedListener(clipCopied) },
-        read = { keepClip() }, forget = { ClipboardHistory.deleteAll(this) })
+        read = ::keepClip, forget = { ClipboardHistory.deleteAll(this) })
     /** A field is open: copies made in a password field, or one that asks not to be learned from, are not kept. */
     private var inField = false
-    private fun keepClip(imagesOnly: Boolean = false) {
-        try {
-            val description = clipboard.primaryClipDescription ?: return
-            if (imagesOnly && !description.hasMimeType("image/*")) return
-            ClipboardHistory.copied(this, description, { clipboard.primaryClip },
+    private val retryClip = Runnable { clipKeeper.copied(recovering = true) }
+
+    private fun keepClip(recovering: Boolean) {
+        main.removeCallbacks(retryClip)
+        val retry = try {
+            val description = clipboard.primaryClipDescription
+            description == null || ClipboardHistory.copied(this, description, { clipboard.primaryClip },
                 secureField = inField && engine.secure, noLearning = inField && !engine.learnsTyping,
-                imagesSince = if (BuildConfig.DEBUG) feedback.clipboardImagesSince else 0L)
-        } catch (_: SecurityException) { /* Another keyboard or profile owns this clip. */ }
+                imagesSince = if (BuildConfig.DEBUG) feedback.clipboardImagesSince else 0L,
+                recovering = recovering, resume = clipboardResume, current = { clipboard.primaryClipDescription })
+        } catch (_: SecurityException) { true }
+        // Retry a racing notification only once. A later keyboard open can
+        // still recover the newest eligible text if Android withheld access.
+        if (retry && !recovering) main.postDelayed(retryClip, 180)
     }
     // Expired texts leave the file when they expire, not when someone next looks: a timer for the earliest expiry while
     // this process lives (none while nothing unpinned is kept), and a purge as the keyboard starts and each time it
@@ -384,7 +393,7 @@ class HexKeyboard : InputMethodService() {
         clipKeeper.sync()
         ClipboardHistory.changed = { expiry.post(expire) }
         expireClips()
-        watchScreenshots()
+        syncClipboardAccess()
     }
     override fun onEvaluateFullscreenMode() = false
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -532,13 +541,15 @@ class HexKeyboard : InputMethodService() {
         if (BuildConfig.DEBUG && inField && !imageField) privateUntil = System.currentTimeMillis()
         engine.startInput(attribute, keepState = sameEditor)
         inField = true
-        watchScreenshots()
+        syncClipboardAccess()
     }
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         refreshContacts()
         matchNavigationBar()
-        if (BuildConfig.DEBUG && feedback.clipboardHistory && feedback.clipboardImagesSince > 0) keepClip(imagesOnly = true)
+        // Some Android builds suppress clipboard events while the IME is hidden.
+        // Reconcile text as well as images, using their original copy times.
+        clipKeeper.copied(recovering = true)
         expireClips()
         // A subtype or lab change may have arrived while no view existed: it shows the right one.
         if (voiceOnly()) collapsed = onSwitch()
@@ -1055,7 +1066,7 @@ class HexKeyboard : InputMethodService() {
     override fun onFinishInput() {
         field.finished(); fieldPackage = null; fieldId = 0
         if (BuildConfig.DEBUG && inField && !imageField) privateUntil = System.currentTimeMillis()
-        leaveEditor(fieldGone = true); inField = false; watchScreenshots(); super.onFinishInput()
+        leaveEditor(fieldGone = true); inField = false; syncClipboardAccess(); super.onFinishInput()
     }
     // The keyboard dismissed: the next showing has its keys again (Labs › Keyboard › Voice bar from the Hex menu), or
     // the bar with Labs › Keyboard › Open as the voice bar on.
@@ -1079,6 +1090,7 @@ class HexKeyboard : InputMethodService() {
         getSharedPreferences("typing", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(typingChanged)
         contentResolver.unregisterContentObserver(dictionaryChanged); words.shutdownNow()
         viewing = false; watchClipboard()
+        main.removeCallbacks(retryClip)
         clipKeeper.stop()
         screenshots?.close(); screenshots = null
         ClipboardHistory.changed = null; expiry.removeCallbacks(expire); awaitExpiry(false)

@@ -9,6 +9,47 @@ class DevPlusClipboardScreenshotTest {
     private fun saved(time: Long, captured: Boolean = true, digest: String = "same") =
         ClipboardItem("", time, image = ClipImage.create("image/png", digest), captured = captured)
 
+    @Test fun missingTextNotificationIsRecoveredOnceAlongsideScreenshots() {
+        val saved = saved(now - 100)
+        val copied = now - 10
+        val at = checkNotNull(ClipboardRules.copyTime(copied, now, now - 500, 0, true))
+        val both = ClipboardRules.add(listOf(saved), "new text", at)
+        assertEquals(listOf(ClipboardItem("new text", copied), saved), both)
+        assertEquals("new text", JustCopied.fresh(both, now, 0)?.text)
+        assertNull(ClipboardRules.copyTime(copied, now + 1, at, 0, true))
+        assertNull(ClipboardRules.copyTime(copied, now + 1, 0, copied, true))
+        assertNull(ClipboardRules.copyTime(copied, now + 1, 0, Long.MAX_VALUE, false))
+    }
+
+    @Test fun recoverySkipsUndatedStaleAndFutureClips() {
+        fun recover(at: Long) = ClipboardRules.copyTime(at, now, 0, 0, true)
+        assertNull(recover(0))
+        assertNull(recover(now + 1))
+        assertNull(recover(now - ClipboardRules.LIFETIME_MS))
+        assertEquals(now, ClipboardRules.copyTime(0, now, 0, 0, false))
+    }
+
+    @Test fun payloadWithoutTimestampRequiresStablePlainText() {
+        assertTrue(ClipboardRules.matches(now, now, false) { error("unneeded") })
+        assertTrue(ClipboardRules.matches(now, 0, true) { true })
+        assertFalse(ClipboardRules.matches(now, 0, true) { false })
+        assertFalse(ClipboardRules.matches(now, 0, false) { true })
+        assertFalse(ClipboardRules.matches(now, now + 1, true) { true })
+    }
+
+    @Test fun recoveryUsesTheSameHistoryOptInAsCopyNotifications() {
+        val reads = mutableListOf<Boolean>()
+        var enabled = true
+        val keeper = ClipboardKeeper({ enabled }, {}, { reads.add(it) }, {})
+        keeper.sync()
+        keeper.copied()
+        keeper.copied(recovering = true)
+        enabled = false
+        keeper.copied(recovering = true)
+        keeper.stop()
+        assertEquals(listOf(false, true), reads)
+    }
+
     @Test fun catchingUpUsesCaptureTimeAndStartsOnlyAfterOptIn() {
         val optIn = now - 2 * ClipboardRules.LIFETIME_MS
         fun capture(at: Long, since: Long = optIn) = ScreenshotRules.captureTime("Pictures/Screenshots/",
