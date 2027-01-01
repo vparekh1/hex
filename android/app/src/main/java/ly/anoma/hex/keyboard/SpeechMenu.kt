@@ -31,7 +31,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     private val gifs by lazy { GifPage(ime, body, close) }
     fun gifPage() { if (ime.feedback.gifKeyboard && ime.imageField) show(Page.Gifs) }
     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
-    private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteCopied(it) }, redraw = { show(Page.Clipboard) },
+    private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteHistory(it) }, redraw = { show(Page.Clipboard) },
         deleteAll = { ime.feedback.clipboardDeleteAll },
         images = { ime.imageField && ime.feedback.clipboardImagesSince > 0 },
         pasteImage = { if (ime.pasteImage(it)) close() })
@@ -69,9 +69,10 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     }
     fun refreshClipboard() {
         if (page != Page.Clipboard) return
-        if (ime.engine.secure || !ime.feedback.clipboardHistory) close() else show(Page.Clipboard)
+        if (!ime.clipboardPageAllowed) close() else show(Page.Clipboard)
     }
     fun clipboardPage(direct: Boolean) {
+        if (!ime.clipboardPageAllowed) return
         this.direct = direct; clipboard.holding = null; clipboard.clearing = false; clipboard.deletingAll = false; show(Page.Clipboard)
     }
 
@@ -82,8 +83,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
         page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
         when (next) {
             Page.Home -> {
-                // Labs › Keyboard › Clipboard history; never in a password field.
-                if (ime.feedback.clipboardHistory && !ime.engine.secure)
+                if (ime.clipboardPageAllowed)
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
                 if (ime.feedback.gifKeyboard && ime.imageField)
                     row(s(R.string.keyboard_gifs), s(R.string.keyboard_menu_arrow)) { gifPage() }

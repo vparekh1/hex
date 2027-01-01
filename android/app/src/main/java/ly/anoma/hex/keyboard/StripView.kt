@@ -110,6 +110,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val copyPartChip = TextView(context)
     private var copyPart: String? = null
     private var copyParts = false
+    private var copySecure = false
     private var copy: ClipboardItem? = null
     private val copyExpired = Runnable { update() }
 
@@ -234,14 +235,14 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
                 setTint(ink); setBounds(0, 0, dp(16), dp(16))
             }, null, null, null)
             setOnClickListener {
-                if (copy?.image == null) pasteCopy { it.text }
+                if (copy?.image == null) pasteCopy()
                 else {
                     host.flushRollover()
                     copy?.let { if (ime.pasteImage(it)) update() }
                 }
             }
         }
-        copyPartChip.setOnClickListener { pasteCopy { copyPart } }
+        copyPartChip.setOnClickListener { pasteCopy(partOnly = true) }
         copyPartChip.visibility = GONE
         copyClose.apply {
             isFocusable = true; contentDescription = context.getString(R.string.keyboard_note_dismiss)
@@ -570,42 +571,57 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         })
         menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
     }
-    /** A tap on the copy's chip or on its part's: its [text] goes in, and the copy is used up. A letter
+    /** A tap on the copy's chip or on its part's inserts it and uses up the copy. A letter
      * still held down types first, which may use the copy up itself. */
-    private fun pasteCopy(text: (ClipboardItem) -> String?) {
+    private fun pasteCopy(partOnly: Boolean = false) {
         host.flushRollover()
         val copied = copy ?: return
-        val words = text(copied) ?: return
-        ClipboardHistory.offered(copied.copiedAt); copy = null; copyPart = null
-        ime.pasteCopied(words); update()
+        val part = if (partOnly) (copyPart?.takeUnless { copied.sensitive } ?: return) else null
+        ClipboardHistory.offered(copied.copiedAt)
+        if (part == null) ime.pasteHistory(copied) else ime.pasteCopied(part)
+        update()
     }
     /** The copy chip shows [fresh] (or goes), and goes by itself once the copy is 2 minutes old. */
     private fun showCopy(fresh: ClipboardItem?) {
         // The text is searched once per copy, and only with the lab on.
         val parts = ime.feedback.offerCopiedParts
-        if (fresh != copy || parts != copyParts) {
+        val secure = ime.engine.secure
+        val refresh = fresh != copy || secure != copySecure
+        if (refresh || parts != copyParts) {
             copyParts = parts
-            copyPart = if (parts && fresh != null && fresh.image == null) CopiedParts.find(fresh.text) else null
+            copyPart = if (parts && fresh != null) JustCopied.part(fresh, secure) else null
+            if (copyPart == null) {
+                copyPartChip.text = null
+                copyPartChip.contentDescription = null
+            }
             copyPart?.let {
                 copyPartChip.text = it
                 copyPartChip.contentDescription = context.getString(R.string.keyboard_paste_copied, it)
             }
             copyPartChip.visibility = if (copyPart != null) VISIBLE else GONE
         }
-        if (fresh != copy) {
+        if (refresh) {
+            copySecure = secure
             removeCallbacks(copyExpired)
             copy = fresh
             val image = fresh?.image
             copyImage.visibility = if (image == null) GONE else VISIBLE
             ClipboardImages.bind(copyImage, image)
-            if (fresh != null) {
+            if (fresh == null) {
+                copyChip.text = null
+                copyChip.contentDescription = null
+            } else {
                 val label = when {
-                    image == null -> JustCopied.label(fresh.text)
+                    image == null -> JustCopied.label(fresh, secure)
                     image.screenshot -> context.getString(R.string.keyboard_paste_screenshot)
                     else -> context.getString(R.string.keyboard_paste_image)
                 }
                 copyChip.text = label
-                copyChip.contentDescription = if (image == null) context.getString(R.string.keyboard_paste_copied, label) else label
+                copyChip.contentDescription = when {
+                    fresh.sensitive || secure -> fresh.accessibleLabel(context, secure)
+                    image == null -> context.getString(R.string.keyboard_paste_copied, label)
+                    else -> label
+                }
                 postDelayed(copyExpired, (fresh.copiedAt + JustCopied.FRESH_MS - System.currentTimeMillis()).coerceAtLeast(0) + 1)
             }
         }

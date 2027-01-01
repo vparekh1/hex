@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * that pinned texts stay. With Labs › Keyboard › Delete all copied texts, a line under the tiles deletes pinned texts
  * too, and asks first as well. The tiles take the system's key colour, as the emoji panel does, whatever the key colours. */
 internal class ClipboardPage(private val context: Context, private val body: LinearLayout,
-                             private val paste: (String) -> Unit, private val redraw: () -> Unit,
+                             private val paste: (ClipboardItem) -> Unit, private val redraw: () -> Unit,
                              private val deleteAll: () -> Boolean, private val images: () -> Boolean,
                              private val pasteImage: (ClipboardItem) -> Unit) {
     /** The text held for Pin and Delete, and whether Clear or Delete all is asking. All reset when the page opens. */
@@ -37,6 +37,7 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
     fun fill() {
         val includeImages = images()
         val items = ClipboardHistory.items(context).filter { includeImages || it.image == null }
+        if (items.none { it == holding }) holding = null
         if (items.isEmpty()) {
             body.addView(text(s(if (includeImages) R.string.keyboard_clipboard_images_empty else R.string.keyboard_clipboard_empty), 14f, 450, R.color.quiet).apply {
                 gravity = Gravity.CENTER; setPadding(dp(16f), dp(28f), dp(16f), dp(28f))
@@ -95,9 +96,9 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
         }
         val face = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12f), dp(10f), dp(12f), dp(10f)); minimumHeight = dp(44f)
-            isFocusable = true; contentDescription = (if (item.image == null) item.text else s(R.string.keyboard_paste_image)) +
+            isFocusable = true; contentDescription = (if (item.image == null) item.accessibleLabel(context) else s(R.string.keyboard_paste_image)) +
                 if (item.pinned) ", " + s(R.string.keyboard_clipboard_pinned) else ""
-            setOnClickListener { holding = null; clearing = false; deletingAll = false; if (item.image == null) paste(item.text) else pasteImage(item) }
+            setOnClickListener { holding = null; clearing = false; deletingAll = false; if (item.image == null) paste(item) else pasteImage(item) }
             setOnLongClickListener { holding = if (held) null else item; clearing = false; deletingAll = false; redraw(); true }
             // TalkBack's actions in place of the hold.
             ViewCompat.addAccessibilityAction(this, s(if (item.pinned) R.string.keyboard_clipboard_unpin else R.string.keyboard_clipboard_pin)) { _, _ ->

@@ -229,7 +229,7 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.HEX_KEY_LEFT) view?.hexKeySideChanged()
         if (key == TypingPreferences.USE_IMPORTED_WORDS || key == TypingPreferences.IMPORTED_WORDS) engine.personalWordsChanged()
         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
-        if (key == TypingPreferences.SCREENSHOTS || key == TypingPreferences.SCREENSHOT_HISTORY ||
+        if (key == TypingPreferences.PRIVATE_COPIES || key == TypingPreferences.SCREENSHOTS || key == TypingPreferences.SCREENSHOT_HISTORY ||
             key == TypingPreferences.CLIPBOARD_IMAGES || key == TypingPreferences.CLIPBOARD_HISTORY) {
             syncClipboardAccess()
             view?.clipboardChanged()
@@ -283,7 +283,8 @@ class HexKeyboard : InputMethodService() {
         val screenshot = if (imageField) screenshots?.latest else null
         return JustCopied.offer(feedback.offerCopied, history, feedback.keyboardTools, busy,
             secure = { engine.secure }, images = imageField && feedback.clipboardImagesSince > 0,
-            screenshots = screenshot != null, accepts = { ClipboardImages.accepts(currentInputEditorInfo, it) }) {
+            screenshots = screenshot != null, accepts = { ClipboardImages.accepts(currentInputEditorInfo, it) },
+            privateCopies = privateCopies) {
             ClipboardHistory.fresh(this, history, screenshot)
         }
     }
@@ -328,7 +329,7 @@ class HexKeyboard : InputMethodService() {
     private val clipKeeper: ClipboardKeeper = ClipboardKeeper(enabled = { feedback.clipboardHistory },
         listen = { on -> if (on) clipboard.addPrimaryClipChangedListener(clipCopied) else clipboard.removePrimaryClipChangedListener(clipCopied) },
         read = ::keepClip, forget = { ClipboardHistory.deleteAll(this) })
-    /** A field is open: copies made in a password field, or one that asks not to be learned from, are not kept. */
+    /** Only explicit clipboard events are eligible. Never read a password from the editor. */
     private var inField = false
     private val retryClip = Runnable { clipKeeper.copied(recovering = true) }
 
@@ -339,6 +340,7 @@ class HexKeyboard : InputMethodService() {
             description == null || ClipboardHistory.copied(this, description, { clipboard.primaryClip },
                 secureField = inField && engine.secure, noLearning = inField && !engine.learnsTyping,
                 imagesSince = if (BuildConfig.DEBUG) feedback.clipboardImagesSince else 0L,
+                privateSince = if (BuildConfig.DEBUG) feedback.privateCopiesSince else 0L,
                 recovering = recovering, resume = clipboardResume, current = { clipboard.primaryClipDescription })
         } catch (_: SecurityException) { true }
         // Retry a racing notification only once. A later keyboard open can
@@ -375,7 +377,18 @@ class HexKeyboard : InputMethodService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) registerReceiver(wakeOrClock, filter, RECEIVER_NOT_EXPORTED)
         else registerReceiver(wakeOrClock, filter)
     }
-    /** A text from the Hex menu's Clipboard page goes in as typed; never in a password field. */
+    internal val privateCopies get() = BuildConfig.DEBUG && feedback.privateCopiesSince > 0
+    internal val clipboardPageAllowed get() = feedback.clipboardHistory && (!engine.secure || privateCopies)
+
+    /** A deliberate history tap may paste into a password field. Never offer tools,
+     * read editor text or learn from the paste in order to do so. */
+    internal fun pasteHistory(item: ClipboardItem) {
+        if (!clipboardPageAllowed || item.image != null || item.sensitive && !privateCopies ||
+            item !in ClipboardHistory.items(this)) return
+        if (currentInputConnection?.commitText(item.pasteText, 1) == true) engine.pasted()
+    }
+
+    /** Ordinary clipboard chip and extracted parts stay out of password fields. */
     internal fun pasteCopied(text: String) {
         if (engine.secure) return
         if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()

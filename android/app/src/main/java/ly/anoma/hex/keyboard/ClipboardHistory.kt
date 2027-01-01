@@ -9,13 +9,23 @@ import android.util.AtomicFile
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import ly.anoma.hex.typing.TypingPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** Text and images share one ordered history. Saved screenshots use private files, never gallery URIs. */
 internal data class ClipboardItem(val text: String, val copiedAt: Long, val pinned: Boolean = false,
-                                  val image: ClipImage? = null, val captured: Boolean = false) {
-    fun sameAs(other: ClipboardItem) = text == other.text && image == other.image
+                                  val image: ClipImage? = null, val captured: Boolean = false,
+                                  val privateText: PrivateText? = null) {
+    val sensitive get() = privateText != null
+    val pasteText get() = privateText?.value ?: text
+    fun sameAs(other: ClipboardItem) = if (sensitive || other.sensitive)
+        privateText === other.privateText else text == other.text && image == other.image
+
+    companion object {
+        fun masked(value: String, at: Long, pinned: Boolean = false) =
+            ClipboardItem("•".repeat(minOf(value.length, 1024)), at, pinned, privateText = PrivateText(value))
+    }
 }
 
 /** Clipboard history's rules, without Android: what is kept, in which order and for how long. */
@@ -25,21 +35,34 @@ internal object ClipboardRules {
     const val PINNED = 20
     /** An unpinned text goes an hour after it was copied, as Android 13's own clipboard and Gboard's history. */
     const val LIFETIME_MS = 60 * 60 * 1000L
-    const val MAX_LENGTH = 10_000
+    const val MAX_LENGTH = 100_000
     /** ClipDescription.EXTRA_IS_SENSITIVE from Android 13; password managers set the same key below it. */
     const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
-    /** On Hex's own copies (Home's Copy, the Quick Settings tile, Diagnostics), so a dictation never joins the history. */
+    /** On Hex's own copies (Home's Copy, the Quick Settings tile, Diagnostics), which require the additional opt-in. */
     const val OWN = "ly.anoma.hex.extra.OWN_COPY"
 
     fun allowed(sensitive: Boolean, own: Boolean, secureField: Boolean, noLearning: Boolean) =
         !sensitive && !own && !secureField && !noLearning
 
+    enum class Handling { Skip, Normal, Masked }
+
+    /** Only explicit copies made since opting in. Treat a recovered copy from
+     * a private field as sensitive even if the source omitted Android's flag. */
+    fun handling(at: Long, privateSince: Long, sensitive: Boolean, own: Boolean, restricted: Boolean): Handling =
+        when {
+            !sensitive && !own && !restricted -> Handling.Normal
+            privateSince <= 0 || at <= privateSince -> Handling.Skip
+            sensitive || restricted -> Handling.Masked
+            else -> Handling.Normal
+        }
+
     /** A listener can report an undated new copy. On reopen we need a system
      * timestamp to distinguish a missed copy from a cleared or pre-opt-in one. */
-    fun copyTime(timestamp: Long, now: Long, seen: Long, resume: Long, recovering: Boolean): Long? {
+    fun copyTime(timestamp: Long, now: Long, seen: Long, resume: Long, recovering: Boolean, privateSince: Long = 0L): Long? {
         if (recovering && timestamp <= 0) return null
         val at = if (timestamp > 0) timestamp else now
-        return at.takeIf { it > seen && it > resume && it <= now && now - it < LIFETIME_MS }
+        val floor = if (privateSince > 0) minOf(resume, privateSince) else resume
+        return at.takeIf { it > seen && it > floor && it <= now && now - it < LIFETIME_MS }
     }
 
     /** Some clipboard providers omit the timestamp on the returned payload.
@@ -49,9 +72,8 @@ internal object ClipboardRules {
         payload == timestamp || (plainText && timestamp > 0 && payload == 0L && stillCurrent())
 
     /** Only actual text. Never turn a link to an image into text. */
-    fun keeps(text: String?, isText: Boolean, sensitive: Boolean, own: Boolean, secureField: Boolean, noLearning: Boolean) =
-        isText && allowed(sensitive, own, secureField, noLearning) &&
-            text != null && text.isNotBlank() && text.length <= MAX_LENGTH
+    fun validText(text: String?, isText: Boolean) =
+        isText && text != null && text.length <= MAX_LENGTH && text.isNotBlank()
 
     /** A clip's description marks it sensitive: the Android 13 constant and the literal key password managers set below
      * it are the same key. [extra] reads one boolean of the description's extras. */
@@ -60,9 +82,13 @@ internal object ClipboardRules {
     fun own(extra: (String) -> Boolean) = extra(OWN)
 
     /** [text] copied at [at]: a text kept already moves to the top and keeps its pin. */
-    fun add(items: List<ClipboardItem>, text: String, at: Long): List<ClipboardItem> {
-        val pinned = items.any { it.text == text && it.pinned }
-        return ordered(listOf(ClipboardItem(text, at, pinned)) + items.filter { it.text != text })
+    fun add(items: List<ClipboardItem>, text: String, at: Long, masked: Boolean = false): List<ClipboardItem> {
+        val (matching, others) = items.partition { it.image == null && it.pasteText == text }
+        val pinned = matching.any { it.pinned }
+        // A re-copy from an app that dropped the flag must never unmask a saved password.
+        val item = if (masked || matching.any { it.sensitive }) ClipboardItem.masked(text, at, pinned)
+            else ClipboardItem(text, at, pinned)
+        return ordered(listOf(item) + others)
     }
 
     /** Some phones copy screenshots to the system clipboard too. Keep one file and preserve any pin.
@@ -127,7 +153,7 @@ internal class ClipboardKeeper(private val enabled: () -> Boolean, private val l
     fun stop() { if (listening) { listening = false; listen(false) } }
 }
 
-/** A copy Hex makes itself (a dictation, a diagnostics report), marked so Clipboard history never keeps it. */
+/** A copy Hex makes itself (a dictation, a diagnostics report), marked for the private copies opt-in. */
 internal fun hexClip(label: CharSequence, text: CharSequence): ClipData = ClipData.newPlainText(label, text).apply {
     description.extras = PersistableBundle().apply { putBoolean(ClipboardRules.OWN, true) }
 }
@@ -300,15 +326,21 @@ internal object ClipboardHistory {
     /** Returns true only for a transient read failure. Do not consume the
      * timestamp until we actually have the clip or explicitly exclude it. */
     @Synchronized fun copied(context: Context, description: ClipDescription, clip: () -> ClipData?,
-                             secureField: Boolean, noLearning: Boolean, imagesSince: Long,
+                             secureField: Boolean, noLearning: Boolean, imagesSince: Long, privateSince: Long,
                              recovering: Boolean, resume: Long, current: () -> ClipDescription?): Boolean {
         val now = System.currentTimeMillis()
         val items = items(context, now)
-        val at = ClipboardRules.copyTime(description.timestamp, now, seen, resume, recovering) ?: return false
-        fun permitted(info: ClipDescription): Boolean {
+        val at = ClipboardRules.copyTime(description.timestamp, now, seen, resume, recovering, privateSince) ?: return false
+        val restricted = secureField || noLearning || at <= resume
+        var sensitive = false
+        var own = false
+        // A flag on any matching description wins, including the last recheck
+        // for devices that strip the timestamp from the returned payload.
+        fun inspect(info: ClipDescription): ClipboardRules.Handling {
             val extras = info.extras
-            return ClipboardRules.allowed(ClipboardRules.sensitive { extras?.getBoolean(it) == true },
-                ClipboardRules.own { extras?.getBoolean(it) == true }, secureField, noLearning)
+            sensitive = sensitive || ClipboardRules.sensitive { extras?.getBoolean(it) == true }
+            own = own || ClipboardRules.own { extras?.getBoolean(it) == true }
+            return ClipboardRules.handling(at, privateSince, sensitive, own, restricted)
         }
         fun skip(privateCopy: Boolean): Boolean {
             seen = at
@@ -317,32 +349,36 @@ internal object ClipboardHistory {
             if (privateCopy) changed?.invoke()
             return false
         }
-        if (!permitted(description)) return skip(true)
+        if (inspect(description) == ClipboardRules.Handling.Skip) return skip(true)
         val isText = description.hasMimeType("text/*")
-        val image = imagesSince > 0 && at > imagesSince && description.hasMimeType("image/*")
+        val image = imagesSince > 0 && at > imagesSince && description.hasMimeType("image/*") &&
+            ClipboardRules.allowed(sensitive, own, secureField, noLearning || at <= resume)
         if (!isText && !image) return skip(false)
         val data = clip() ?: return true
         val info = data.description
-        if (!permitted(info)) return skip(true)
+        if (info.timestamp > 0 && info.timestamp != description.timestamp) return true
+        if (inspect(info) == ClipboardRules.Handling.Skip) return skip(true)
         if (data.itemCount == 0) return true
         val first = data.getItemAt(0)
         val plain = isText && info.hasMimeType("text/*") && first.uri == null && first.text != null
         if (!ClipboardRules.matches(description.timestamp, info.timestamp, plain) {
                 val live = current()
-                live != null && live.timestamp == description.timestamp && live.hasMimeType("text/*") && permitted(live)
+                if (live == null || live.timestamp != description.timestamp || !live.hasMimeType("text/*")) false
+                else { inspect(live); true }
             }) return true
+        val handling = ClipboardRules.handling(at, privateSince, sensitive, own, restricted)
+        if (handling == ClipboardRules.Handling.Skip) return skip(true)
 
         seen = at
-        if (image && info.hasMimeType("image/*") && first.uri != null) {
+        if (image && info.hasMimeType("image/*") && first.uri != null && !sensitive && !own) {
             importImage(context, checkNotNull(first.uri), at)
             write(context)
             return false
         }
         // Never coerce a content URI to text.
         val text = first.text?.toString()
-        if (!ClipboardRules.keeps(text, isText && info.hasMimeType("text/*"), false, false, secureField, noLearning))
-            return skip(false)
-        update(context, ClipboardRules.add(items, checkNotNull(text), at))
+        if (!ClipboardRules.validText(text, plain)) return skip(sensitive || restricted || own)
+        update(context, ClipboardRules.add(items, checkNotNull(text), at, handling == ClipboardRules.Handling.Masked))
         return false
     }
 
@@ -375,6 +411,9 @@ internal object ClipboardHistory {
         if (includeImages) clearPendingImages()
         val items = items(context)
         update(context, if (includeImages) ClipboardRules.clear(items) else items.filter { it.pinned || it.image != null })
+    }
+    @Synchronized fun removeSensitive(context: Context) {
+        update(context, items(context).filterNot { it.sensitive })
     }
     @Synchronized fun removeImages(context: Context) {
         generation++
@@ -411,7 +450,11 @@ internal object ClipboardHistory {
         seen = json.optLong("seen")
         cursor = ScreenshotCursor(json.optLong("shotAt"), json.optLong("shotId"))
         val list = json.getJSONArray("items")
-        (0 until list.length()).mapNotNull { index ->
+        val masked = if (!json.has("private")) emptyList() else runCatching {
+            val since = TypingPreferences(context).privateCopiesSince
+            if (since <= 0) emptyList() else PrivateClipboard.decode(json.getString("private")).filter { it.copiedAt > since }
+        }.getOrDefault(emptyList())
+        masked + (0 until list.length()).mapNotNull { index ->
             val entry = list.getJSONObject(index)
             val at = entry.getLong("at")
             val pinned = entry.optBoolean("pinned")
@@ -432,8 +475,13 @@ internal object ClipboardHistory {
     private fun writeSnapshot(target: File, snapshot: Snapshot) {
         val json = JSONObject().put("seen", snapshot.seen)
             .put("shotAt", snapshot.cursor.at).put("shotId", snapshot.cursor.id)
+        val (masked, ordinary) = snapshot.items.partition { it.sensitive }
+        // A locked or unavailable Keystore must never result in a plaintext copy.
+        if (masked.isNotEmpty()) runCatching { PrivateClipboard.encode(masked) }.getOrNull()?.let {
+            json.put("private", it)
+        }
         json.put("items", JSONArray().apply {
-            snapshot.items.forEach {
+            ordinary.forEach {
                 val entry = JSONObject().put("at", it.copiedAt).put("pinned", it.pinned)
                 if (it.image == null) entry.put("text", it.text) else entry.put("image", checkNotNull(it.image.file))
                 if (it.captured) entry.put("captured", true)

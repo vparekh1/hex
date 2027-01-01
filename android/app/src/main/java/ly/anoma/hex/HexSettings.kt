@@ -711,12 +711,23 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label("Clipboard and screenshots", muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
                             Card {
                                 // Labs › Keyboard › Clipboard history: off deletes every kept text at once, as its line says.
-                                Toggle(stringResource(R.string.clipboard_history), stringResource(R.string.clipboard_history_detail),
+                                Toggle(stringResource(R.string.clipboard_history),
+                                    if (BuildConfig.DEBUG) "Keep the last 20 copies for an hour unless pinned. Turning history off deletes everything, including pins."
+                                    else stringResource(R.string.clipboard_history_detail),
                                     clipboardHistory, noteLines = Int.MAX_VALUE) {
                                     typing.clipboardHistory = it
                                     if (it) ClipboardHistory.begin(context) else ClipboardHistory.deleteAll(context)
                                 }
                                 Rule()
+                                if (BuildConfig.DEBUG && clipboardHistory) {
+                                    Toggle("Include private copies",
+                                        "Include Hex reports and dictations. Encrypt and mask text marked sensitive or copied in private fields. Apps may leave passwords unmarked. Anyone with your unlocked phone can paste saved copies. Turning this off deletes masked copies, including pins.",
+                                        typing.privateCopiesSince > 0, noteLines = Int.MAX_VALUE) {
+                                        typing.privateCopiesSince = if (it) System.currentTimeMillis() else 0L
+                                        if (!it) ClipboardHistory.removeSensitive(context)
+                                    }
+                                    Rule()
+                                }
                                 if (BuildConfig.DEBUG) ClipboardImageRows(typing, revision, clipboardHistory)
                                 if (clipboardHistory && !keyboardTools) {
                                     Entry("Show copied text above the keys", "Enable Keyboard tools to use text suggestions. Clipboard history works either way.",

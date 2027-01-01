@@ -246,10 +246,18 @@ internal class TypingPreferences(private val prefs: SharedPreferences, private v
         get() = prefs.getBoolean(CLIPBOARD_HISTORY, false)
         set(value) {
             val edit = prefs.edit()
-            if (!value) edit.remove(CLIPBOARD_IMAGES).remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME).remove(CLIPBOARD_RESUME)
+            if (!value) edit.remove(PRIVATE_COPIES).remove(CLIPBOARD_IMAGES).remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME).remove(CLIPBOARD_RESUME)
             else if (!clipboardHistory) edit.putLong(CLIPBOARD_RESUME, System.currentTimeMillis())
             edit.putBoolean(CLIPBOARD_HISTORY, value).apply()
         }
+    /** A separate opt-in because existing installations promised to skip sensitive clips. */
+    var privateCopiesSince: Long
+        get() = if (clipboardHistory) prefs.getLong(PRIVATE_COPIES, 0L) else 0L
+        set(value) {
+            if (value > 0 && clipboardHistory) prefs.edit().putLong(PRIVATE_COPIES, value).apply()
+            else prefs.edit().remove(PRIVATE_COPIES).apply()
+        }
+
     /** A missed clipboard event in a private editor must stay private even
      * after the keyboard exits or Android restarts the IME process. */
     fun clipboardResume(restricted: Boolean, now: Long): Long {
@@ -514,6 +522,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences, private v
         const val SCREENSHOT_HISTORY = "screenshotHistorySince"
         const val SCREENSHOTS = "screenshotsSince"
         private const val CLIPBOARD_RESUME = "clipboardResume"
+        const val PRIVATE_COPIES = "privateCopiesSince"
         const val CLIPBOARD_HISTORY = "clipboardHistory"
         const val OFFER_COPIED = "offerCopied"
         const val OFFER_COPIED_PARTS = "offerCopiedParts"

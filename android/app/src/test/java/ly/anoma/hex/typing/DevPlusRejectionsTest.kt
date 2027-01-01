@@ -154,6 +154,18 @@ class DevPlusRejectionsTest {
         assertTrue(readings.single().cost < 2)
     }
 
+    @Test fun disablingHistoryResetsPrivateCopyConsent() {
+        val typing = TypingPreferences(prefs)
+        typing.privateCopiesSince = 50
+        typing.clipboardHistory = true
+        assertEquals(0L, typing.privateCopiesSince)
+        typing.privateCopiesSince = 100
+        assertEquals(100L, TypingPreferences(prefs).privateCopiesSince)
+        typing.clipboardHistory = false
+        typing.clipboardHistory = true
+        assertEquals(0L, typing.privateCopiesSince)
+    }
+
     @Test fun missedClipboardCallbacksCannotCrossAPrivateEditorOrImeRestart() {
         val typing = TypingPreferences(prefs)
         assertEquals(0L, typing.clipboardResume(false, 1L))

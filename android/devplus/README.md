@@ -68,7 +68,13 @@ Enable **Save rejected spellings** on the review page to see both words for futu
 
 ## Clipboard history
 
-With **Settings → Labs → Clipboard and screenshots → Clipboard history** on, open **Hex menu → Clipboard** for copied text. If Android skips a notification while Hex is hidden, opening the keyboard checks the most recent system copy. Only a new timestamped item from the last hour can be recovered. Copied text works independently of image permissions and **Offer what I just copied**. Hex excludes copies marked sensitive, its own diagnostic and dictation copies, and copies made in private fields. Turning history off clears saved items, including pins.
+With **Settings → Labs → Clipboard and screenshots → Clipboard history** on, open **Hex menu → Clipboard** for copied text. If Android skips a notification while Hex is hidden, opening the keyboard checks the most recent system copy. Only a new timestamped item from the last hour can be recovered. Copied text works independently of image permissions and **Offer what I just copied**. The newest 20 items last an hour unless pinned. Turning history off clears everything, including pins and permission to save private copies.
+
+Enable **Include private copies** to keep newly copied Hex diagnostics and dictations, plus text marked sensitive by an app or copied while a password or no-learning field is active. Hex inspects clipboard copies only. It never reads a password out of the field. An app can omit the sensitive flag, so unmarked passwords copied outside private fields can appear as ordinary text.
+
+Sensitive entries are encrypted on this phone, excluded from backup and shown as dots in history and paste suggestions. The dots reveal text length. History previews stop at 1,024 characters. In a password field the newest text suggestion is masked even for ordinary text. TalkBack announces the copy time. Hex skips link, code and email extraction for these entries. Tap to paste the full original into the active editor, including a password field via **Hex menu → Clipboard**. Anyone who has access to the unlocked phone can paste it. A destination such as chat may show the pasted text in full.
+
+Hold to pin or delete. Pinned entries can outlast the Android clipboard and the source app’s automatic clearing. Turning off **Include private copies** deletes masked entries, including pins. It leaves ordinary copies, including unmarked Hex reports and dictations. Text clips are limited to 100,000 characters. Image and screenshot settings remain separate.
 
 ## Paste pictures
 

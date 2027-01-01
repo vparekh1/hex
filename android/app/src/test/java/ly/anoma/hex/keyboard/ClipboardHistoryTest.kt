@@ -21,13 +21,14 @@ class ClipboardHistoryTest {
     private val hour = ClipboardRules.LIFETIME_MS
     private fun keeps(text: String? = "a copy", isText: Boolean = true, sensitive: Boolean = false, own: Boolean = false,
                       secureField: Boolean = false, noLearning: Boolean = false) =
-        ClipboardRules.keeps(text, isText, sensitive, own, secureField, noLearning)
+        ClipboardRules.validText(text, isText) &&
+            ClipboardRules.handling(1L, 0L, sensitive, own, secureField || noLearning) != ClipboardRules.Handling.Skip
     /** A description's extras as the store reads them: one boolean per key. */
     private fun extras(vararg set: String): (String) -> Boolean = { it in set }
 
     @Test fun aPlainCopyIsKept() = assertTrue(keeps())
 
-    // What is never kept, one case each.
+    // Default behavior without the additional private copies opt-in.
 
     @Test fun aClipMarkedSensitiveWithAndroid13sConstantIsNotKept() {
         // ClipDescription.EXTRA_IS_SENSITIVE (Android 13 and later) is the key the store reads.

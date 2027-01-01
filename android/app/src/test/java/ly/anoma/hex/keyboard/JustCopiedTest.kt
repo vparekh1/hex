@@ -37,7 +37,7 @@ class JustCopiedTest {
     }
 
     @Test fun nothingIsOfferedWhenNothingIsKept() {
-        // Hex's own copies (dictations) never join the kept texts, so with only those copied there is nothing.
+        // By default Hex’s own copies stay out of history, so with only those copied there is nothing.
         assertNull(JustCopied.fresh(emptyList(), now, offered = 0))
     }
 
@@ -60,7 +60,7 @@ class JustCopiedTest {
         assertNull(offer(tools = false))
     }
 
-    @Test fun neverInAPasswordField() = assertNull(offer(secure = true))
+    @Test fun neverInAPasswordFieldByDefault() = assertNull(offer(secure = true))
 
     @Test fun offTheChipNeverShows() {
         assertNull(offer(enabled = false))
