@@ -310,7 +310,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Record the new APK after upload
+    name: Publish signed Dev Plus prerelease and update feed
     needs: [check, sign]
     if: needs.sign.result == 'success'
     runs-on: ubuntu-24.04
@@ -335,7 +335,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
-          import base64, json, os, re, subprocess, time
+          import base64, hashlib, json, os, re, subprocess, time
           env = os.environ
           repo = env["GITHUB_REPOSITORY"]
           run = int(env["GITHUB_RUN_ID"])
@@ -379,11 +379,45 @@ jobs:
                         version_code=code, signer_sha256=cert, first_stable="signer_sha256" not in old, download=url,
                         sha256=item["digest"].split(":")[1], created_at=item["created_at"],
                         expires_at=item["expires_at"], changes=json.loads(env["COMMITS"]))
+          # Keep the Actions URL for clients predating public downloads. Only release
+          # the exact raw APK from the isolated signing job, never candidate.bin.
+          apk = "Hex-Dev-Plus.apk"
+          tag = f"dev-plus-{code}-{artifact}"
+          link = f"https://github.com/{repo}/releases/download/{tag}/{apk}"
+          if repo != "vparekh1/hex" or not re.fullmatch("[0-9a-f]{40}", env["PLUS"]):
+              raise ValueError("Unexpected release target")
+          if not re.fullmatch(r"[A-Za-z0-9.+_-]{1,64}-dev-plus[.][0-9]{1,12}", env["VERSION"]):
+              raise ValueError("Expected a Dev Plus version")
+          with open(apk, "wb") as output:
+              subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{artifact}/zip"],
+                             stdout=output, check=True)
+          with open(apk, "rb") as signed:
+              if os.fstat(signed.fileno()).st_size != item["size_in_bytes"] or \
+                      hashlib.file_digest(signed, "sha256").hexdigest() != record["sha256"]:
+                  raise ValueError("Signed APK digest mismatch")
+
+          # A rerun after a failed feed write can reuse the identical published
+          # asset. Never replace an existing asset or touch the stable channel.
+          if subprocess.run(["gh", "release", "view", tag, "--repo", repo],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+              notes = (f"Signed ARM64 APK for Hex Dev Plus.\n\n"
+                       f"Dev Plus commit: {env['PLUS']}\n\nUpstream commit: {env['SOURCE']}\n\n"
+                       f"APK SHA-256: `{record['sha256']}`\n\nSigning certificate SHA-256: `{cert}`")
+              subprocess.run(["gh", "release", "create", tag, apk, "--repo", repo,
+                              "--target", env["PLUS"], "--prerelease", "--latest=false",
+                              "--title", f"Hex Dev Plus {env['VERSION']}", "--notes", notes], check=True)
+          release = api(f"releases/tags/{tag}")
+          assets = [a for a in release["assets"] if a["name"] == apk]
+          if (release["draft"] or not release["prerelease"] or len(assets) != 1 or
+                  assets[0]["state"] != "uploaded" or assets[0]["browser_download_url"] != link or
+                  assets[0]["size"] != item["size_in_bytes"] or assets[0].get("digest") != item["digest"]):
+              raise ValueError("Prerelease does not match the signed artifact")
+          record["release"] = link
           data = (json.dumps(record, indent=2, ensure_ascii=False) + "\n").encode()
           api(f"contents/{path}", dict(branch=branch, sha=state["sha"],
               message=f"Record Hex Dev Plus Android APK #{sequence} from {env['SOURCE'][:10]}",
               content=base64.b64encode(data).decode()))
           with open(env["GITHUB_STEP_SUMMARY"], "a") as summary:
-              print(f"### [Hex Dev Plus {env['VERSION']} ready]({url})", file=summary)
+              print(f"### [Hex Dev Plus {env['VERSION']} ready]({link})", file=summary)
               print(f"\n[Android changelog](https://github.com/{repo}/blob/{branch}/{path})", file=summary)
           PY
