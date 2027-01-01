@@ -10,7 +10,9 @@ import java.util.concurrent.Executor
  * Nothing here is added to a learned dictionary or written back to the phone. */
 internal class SwipeContacts private constructor(
     private val names: Map<String, String>,
-    private val families: Map<String, Map<String, String>>
+    private val families: Map<String, Map<String, String>>,
+    private val fullNames: Set<String>,
+    private val byPart: Map<String, Set<String>>
 ) {
     fun forText(before: String): Map<String, String> {
         val line = before.takeLast(96).substringAfterLast('\n').trimEnd()
@@ -22,6 +24,27 @@ internal class SwipeContacts private constructor(
         return if (cue.containsMatchIn(line)) names else emptyMap()
     }
 
+    /** A name mentioned in the draft or typed recently can bring its other
+     * half into the shortlist even when it is far down a large address book. */
+    fun voiceTerms(context: Set<String>, limit: Int): Set<String> {
+        val out = linkedSetOf<String>()
+        val relevant = context.map { key(it) }
+        for (word in relevant) {
+            names[word]?.let(out::add)
+            if (out.size >= limit) return out
+        }
+        fun include(terms: Iterable<String>) {
+            for (name in terms) {
+                if (out.size >= limit) break
+                out.add(name)
+            }
+        }
+        for (word in relevant) include(byPart[word].orEmpty())
+        include(fullNames)
+        include(names.values)
+        return out
+    }
+
     companion object {
         private val cue = Regex(
             """(?:^|[\s,])(?:hi|hey|hello|dear|thanks|thank you|good morning|good afternoon|good evening|call|called|calling|text|texted|email|emailed|message|messaged|ask|asked|tell|told|meet|meeting|met|invite|invited|contact|cc|ping|spoke to|talk to|speaking to|send it to|say hi to|meeting with|lunch with|dinner with)[,!]?\s*$""",
@@ -31,6 +54,8 @@ internal class SwipeContacts private constructor(
 
         fun from(rows: Sequence<Pair<String?, String?>>): SwipeContacts {
             val all = linkedMapOf<String, String>()
+            val fullNames = linkedSetOf<String>()
+            val byPart = mutableMapOf<String, MutableSet<String>>()
             val family = mutableMapOf<String, MutableMap<String, String>>()
             fun parts(value: String?) = value.orEmpty().trim().split(whitespace).mapNotNull { part ->
                 if (part.length !in 2..32 || part.any { !it.isLetter() && it !in "-'’" }) return@mapNotNull null
@@ -43,12 +68,21 @@ internal class SwipeContacts private constructor(
             for ((given, surname) in rows) {
                 val first = parts(given)
                 val last = parts(surname)
+                // Index the actual structured name once on the contact worker.
+                // Combining swipe options would invent names for compound surnames.
+                val parts = first + last
+                if (parts.size >= 2) {
+                    val full = parts.joinToString(" ") { it.second }
+                    if (full.length <= 80 && fullNames.add(full)) {
+                        for ((word, _) in parts) byPart.getOrPut(word) { linkedSetOf() }.add(full)
+                    }
+                }
                 for ((word, _) in first) if (last.isNotEmpty()) {
                     val options = family.getOrPut(word) { linkedMapOf() }
                     for ((k, v) in last) options.putIfAbsent(k, v)
                 }
             }
-            return SwipeContacts(all, family)
+            return SwipeContacts(all, family, fullNames, byPart)
         }
     }
 }
@@ -61,6 +95,9 @@ internal class ContactIndex(private val app: Context, private val worker: Execut
     private var refreshed = 0L
 
     private fun allowed() = app.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    // Read-only snapshot for the speech worker. Only the IME thread updates the index.
+    fun forVoice(): SwipeContacts? = if (allowed()) names else null
+
     fun current(): SwipeContacts? {
         if (names != null && !allowed()) clear()
         return names

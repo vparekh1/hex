@@ -347,6 +347,7 @@ internal class MicCapture(
             if (ticket.cancelled) return
             val options = heard.spoken?.let(ticket.options::writtenIn) ?: ticket.options
             val raw = heard.text ?: error("No speech model result")
+            if (more) options.npuContext?.previousSection(raw)
             val formatted = if (place == DictationPlace.Keyboard) {
                 SpokenText.format(raw, options) { spoken ->
                     DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran.let { it == RanOn.Faster || it == RanOn.Npu },

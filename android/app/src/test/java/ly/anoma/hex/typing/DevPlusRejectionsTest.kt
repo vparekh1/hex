@@ -1,6 +1,11 @@
 package ly.anoma.hex.typing
 
 import android.content.SharedPreferences
+import ly.anoma.hex.speech.DictationLanguage
+import ly.anoma.hex.speech.NpuHints
+import ly.anoma.hex.speech.NpuHintContext
+import ly.anoma.hex.speech.SpeechOptions
+import ly.anoma.hex.speech.Style
 import java.lang.reflect.Proxy
 import java.util.concurrent.Executor
 import javax.crypto.KeyGenerator
@@ -96,6 +101,37 @@ class DevPlusRejectionsTest {
         assertEquals(listOf("Hex", "Acme", "Cloudflare"), options.decoderHints)
         enabled = false
         assertEquals(options.recognitionHints, options.decoderHints)
+    }
+
+    @Test fun largerNpuBudgetRespectsVoiceAndJournalPrivacyAndKeepsCpuBound() {
+        val direct = Executor { it.run() }
+        val journal = TypingJournal(prefs, direct) { secret }
+        journal.enabled = true
+        repeat(4) { journal.record("krishma", "krishna") }
+        repeat(2) { journal.record("ciry", "city") }
+        val model = TypingModel.file(java.io.File("src/main/assets/typing/en.hextm"), "en")
+        val entries = (1..350).map {
+            DictionaryEntry(it.toLong(), "Custom" + ('a' + it / 26) + ('a' + it % 26), "en")
+        } + DictionaryEntry(0, "Jai Shri Krishna", "en")
+        val dictionary = PersonalWords(model, emptyList(), emptyMap(), entries.associateBy { it.spelling.lowercase() })
+        var enabled = true
+        val voice = TypingVoiceHints({ enabled }, { journal.enabled })
+        voice.load(direct, journal, { dictionary }) { _, target -> target == "city" }
+        val context = NpuHintContext(listOf("krishna" to 4), { enabled })
+        val options = SpeechOptions(Style.Polished, DictationLanguage.English, true, false,
+            fastEnglish = true, npuEnglish = true, npuContext = context, typingHints = voice)
+        val terms = NpuHints.forSection(options)
+        assertEquals(256, terms.size)
+        assertTrue("Jai Shri Krishna" in terms)
+        assertFalse("city" in terms)
+        assertFalse("krishma" in terms)
+        assertTrue(options.decoderHints.size <= 16)
+        assertTrue(options.decoderHints.sumOf { it.length + 2 } <= 192)
+        journal.enabled = false
+        assertFalse("krishna" in voice.sources()!!.repeated.map { it.first })
+        enabled = false
+        assertTrue(NpuHints.forSection(options).isEmpty())
+        assertFalse(TypingPreferences(prefs).voiceContacts)
     }
 
     @Test fun oldCountsAreVisibleAndRestorableWithoutAnySpellings() {

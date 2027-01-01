@@ -42,7 +42,7 @@ internal object FieldWords {
      * appearance, each once (whatever its case), never one already in [known], at most [MAX_TERMS]. Without [capitals]
      * (German, which capitalizes every noun) a capital alone never makes a term; inner capitals, acronyms and letters
      * with digits still do. */
-    fun extract(text: String, known: List<String> = emptyList(), capitals: Boolean = true): List<String> {
+    fun extract(text: String, known: List<String> = emptyList(), capitals: Boolean = true, maxTerms: Int = MAX_TERMS): List<String> {
         val skip = known.mapTo(HashSet()) { it.lowercase() }
         val counts = LinkedHashMap<String, Pair<String, Int>>()
         for (token in tokens(text)) {
@@ -52,7 +52,7 @@ internal object FieldWords {
             counts[key] = if (seen == null) token.text to 1 else seen.first to seen.second + 1
         }
         // A stable sort keeps first appearance among equal counts.
-        return counts.values.sortedByDescending { it.second }.take(MAX_TERMS).map { it.first }
+        return counts.values.sortedByDescending { it.second }.take(maxTerms).map { it.first }
     }
 
     private class Token(val text: String, val sentenceStart: Boolean)

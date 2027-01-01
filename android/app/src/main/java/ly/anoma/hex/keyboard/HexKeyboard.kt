@@ -53,6 +53,9 @@ import ly.anoma.hex.speech.DictationLanguage
 import ly.anoma.hex.speech.DictationPlace
 import ly.anoma.hex.speech.FieldWords
 import ly.anoma.hex.speech.MicCapture
+import ly.anoma.hex.speech.NpuHintContext
+import ly.anoma.hex.speech.NpuSpeech
+import ly.anoma.hex.speech.RecentVoiceWords
 import ly.anoma.hex.speech.Signature
 import ly.anoma.hex.speech.SpeechPhase
 import ly.anoma.hex.speech.SpeechOptions
@@ -168,10 +171,15 @@ class HexKeyboard : InputMethodService() {
     private fun refreshContacts() {
         if (!BuildConfig.DEBUG) return
         val info = currentInputEditorInfo
-        if (info != null && feedback.swipeContacts && feedback.smartContext && feedback.autocorrect &&
-            feedback.swipe && typingLanguage == "en" &&
-            FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) contacts.refresh()
-        else contacts.clear()
+        val allowed = info != null && FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)
+        val swipe = feedback.swipeContacts && feedback.smartContext && feedback.autocorrect &&
+            feedback.swipe && typingLanguage == "en"
+        val voice = allowed && (feedback.voiceContacts || feedback.voiceHints) && preferences.fastEnglish &&
+            NpuSpeech.enabled(applicationContext)
+        if (voice && feedback.voiceHints) {
+            if (engine.recentVoice == null) engine.recentVoice = RecentVoiceWords()
+        } else engine.recentVoice = null
+        if (allowed && (swipe || voice && feedback.voiceContacts)) contacts.refresh() else contacts.clear()
     }
     private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(applicationContext, it) } else null
     internal val engine by lazy {
@@ -190,7 +198,7 @@ class HexKeyboard : InputMethodService() {
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "smartContext" || key == "autocorrect") neural?.clear()
-        if (key == "swipeContacts" || key == "smartContext" || key == "autocorrect" || key == "swipe") refreshContacts()
+        if (key == "swipeContacts" || key == "voiceContacts" || key == "typingVoiceHints" || key == "smartContext" || key == "autocorrect" || key == "swipe") refreshContacts()
         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
         if (key == TypingPreferences.NUMBER_ROW) engine.numberRowChanged()
@@ -732,10 +740,22 @@ class HexKeyboard : InputMethodService() {
     private fun dictationOptions(): SpeechOptions {
         var options = preferences.options(nextEnglish)
         val voice = BuildConfig.DEBUG && feedback.voiceHints && options.acceptsTypingHints
-        if (!preferences.fieldWords && !voice) return options
+        val npu = options.npuEnglish && options.acceptsTypingHints
+        if (!preferences.fieldWords && !voice && !(npu && feedback.voiceContacts)) return options
         val editor = currentInputEditorInfo ?: return options
         val kind = FieldTyping.of(editor.inputType, editor.imeOptions)
         if (!FieldWords.allowed(kind.secure, kind.words, kind.keyEvents, kind.learns)) return options
+        if (npu && kind.allowsContext(editor.inputType)) {
+            val prefs = feedback
+            val speech = preferences
+            val index = if (prefs.voiceContacts) contacts.also { it.refresh() } else null
+            options = options.copy(npuContext = NpuHintContext(
+                recent = if (voice) engine.recentVoice?.snapshot().orEmpty() else emptyList(),
+                typing = { prefs.voiceHints },
+                contacts = { if (prefs.voiceContacts) index?.forVoice() else null },
+                field = { speech.fieldWords }
+            ))
+        }
         if (voice && kind.allowsContext(editor.inputType)) {
             val prefs = feedback
             val cached = engine.englishPersonalWords()
@@ -758,6 +778,7 @@ class HexKeyboard : InputMethodService() {
             ic.getTextAfterCursor(FieldWords.AFTER, 0)?.toString())
         // German capitalizes every noun, so a capital alone says nothing about a name there.
         val capitals = DictationLanguage.German !in options.languages
+        options.npuContext?.draft(text.take(FieldWords.BEFORE + FieldWords.AFTER + 512))
         return options.withFieldHints(FieldWords.extract(text, options.recognitionHints, capitals))
     }
     internal fun beginSpeech(): Boolean {

@@ -28,6 +28,9 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var voiceHints: Boolean
         get() = prefs.getBoolean("typingVoiceHints", false)
         set(value) { prefs.edit().putBoolean("typingVoiceHints", value).apply() }
+    var voiceContacts: Boolean
+        get() = prefs.getBoolean("voiceContacts", false)
+        set(value) { prefs.edit().putBoolean("voiceContacts", value).apply() }
     var neuralNext: Boolean
         get() = prefs.getBoolean("neuralNext", false)
         set(value) { prefs.edit().putBoolean("neuralNext", value).apply() }

@@ -148,7 +148,7 @@ internal object SpeechModel {
         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
             npu = if (!options.npuEnglish) null else ({
                 decodeStarts()
-                NpuSpeech.decode(app, pcm, count, hints) { abandoned == job }?.let { text ->
+                NpuSpeech.decode(app, pcm, count, NpuHints.forSection(options)) { abandoned == job }?.let { text ->
                     runCatching { SpokenNumbers.digits(text, options.recognitionHints) }.getOrDefault(text)
                 }
             }),

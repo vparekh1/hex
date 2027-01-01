@@ -6,7 +6,10 @@ import java.util.concurrent.Executor
  * Android's dictionary or the journal is still loading. No transcript input. */
 internal class TypingVoiceHints(private val enabled: () -> Boolean, private val learning: () -> Boolean) {
     @Volatile private var personal = emptyList<String>()
-    @Volatile private var learned = emptyList<String>()
+    @Volatile private var learned = emptyList<Pair<String, Int>>()
+    data class Sources(val dictionary: List<String>, val repeated: List<Pair<String, Int>>)
+
+    fun sources() = if (!enabled()) null else Sources(personal, if (learning()) learned else emptyList())
 
     fun load(
         worker: Executor, journal: TypingJournal, dictionary: () -> PersonalWords?,
@@ -19,13 +22,13 @@ internal class TypingVoiceHints(private val enabled: () -> Boolean, private val 
             if (!enabled()) return@execute
             personal = words
             if (learning()) journal.load { rows ->
-                if (enabled() && learning()) learned = repeated(rows, blocked)
+                if (enabled() && learning()) learned = ranked(rows, blocked)
             }
         }
     }
 
     fun appendTo(existing: List<String>): List<String> =
-        if (!enabled()) existing else combine(existing, if (learning()) learned else emptyList(), personal)
+        if (!enabled()) existing else combine(existing, if (learning()) learned.take(MAX).map { it.first } else emptyList(), personal.take(64))
 
     companion object {
         private const val MAX = 16
@@ -34,18 +37,21 @@ internal class TypingVoiceHints(private val enabled: () -> Boolean, private val 
 
         /** A single confirmed target per typo. Do not send the typo, a rejected
          * correction, an ambiguous choice, or the frequency to either model. */
-        fun repeated(rows: List<TypingJournal.PairCount>, blocked: (String, String) -> Boolean): List<String> {
+        fun repeated(rows: List<TypingJournal.PairCount>, blocked: (String, String) -> Boolean): List<String> =
+            ranked(rows, blocked).take(MAX).map { it.first }
+
+        private fun ranked(rows: List<TypingJournal.PairCount>, blocked: (String, String) -> Boolean): List<Pair<String, Int>> {
             val groups = rows.groupBy { it.from }
             return rows.sortedByDescending { it.count }.asSequence().filter { row ->
                 !row.rejected && row.count >= 2 && valid(row.to) && groups.getValue(row.from).all {
                     if (it.rejected) it.to != row.to else it.to == row.to
                 } && !blocked(row.from, row.to)
-            }.map { it.to }.distinct().take(MAX).toList()
+            }.distinctBy { it.to }.map { it.to to it.count }.toList()
         }
 
         fun dictionary(entries: Collection<DictionaryEntry>) = entries.asSequence()
             .filter { PersonalWords.applies(it.locale, "en") && valid(it.spelling.trim()) }
-            .sortedByDescending { it.id }.map { it.spelling.trim() }.distinctBy { it.lowercase() }.take(64).toList()
+            .sortedByDescending { it.id }.map { it.spelling.trim() }.distinctBy { it.lowercase() }.take(1024).toList()
 
         /** Keep all explicit hints in order. Reserve space for both sources,
          * prefer dictionary capitalization and bound the additional prompt. */

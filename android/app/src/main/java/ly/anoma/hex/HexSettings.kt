@@ -631,8 +631,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Rule()
                                 if (BuildConfig.DEBUG) {
                                     Toggle("Use typing hints for dictation",
-                                        "Give English voice recognition up to 16 on-device hints from your Android personal dictionary and repeated fixes in the typing journal. No automatic replacements.",
+                                        "Use your personal dictionary and repeated journal corrections for English dictation. Parakeet on NPU also uses recent words you typed in this field. Up to 256 total hints on NPU or 16 extra typing hints on CPU. Hints stay on this phone.",
                                         typing.voiceHints, noteLines = Int.MAX_VALUE) { typing.voiceHints = it }
+                                    if (S1Worker.elite) {
+                                        Rule()
+                                        ContactNamesRow(typing, revision, dictation = true)
+                                    }
                                     Rule()
                                 }
                                 // Labs › Words in the field: off, the keyboard reads nothing from the field for hints.
@@ -812,7 +816,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         Toggle("Live English autocorrect", "Show a likely reading before Space. Tap the original spelling or press Backspace to restore it. Requires spatial autocorrect.",
                                             typing.liveWords, enabled = spatial, noteLines = Int.MAX_VALUE) { typing.liveWords = it }
                                         Rule()
-                                        SwipeContactsRow(typing, revision)
+                                        ContactNamesRow(typing, revision)
                                         Rule()
                                     }
                                     Toggle("Personalized typing journal", "Learn repeated English fixes on this phone. Turning this off erases the journal. Review pairs under Keyboard › Typing insights.",

@@ -162,7 +162,7 @@ internal object NpuSpeech {
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, 0, count)
             val data = Bundle().apply {
                 putByteArray("audio", bytes)
-                putStringArrayList("terms", ArrayList(hints.filter { it.length in 1..80 }.take(64)))
+                putStringArrayList("terms", ArrayList(hints.filter { it.length in 1..80 }.take(NpuHints.LIMIT)))
             }
             call(app.applicationContext, RUN_TDT, data, cancelled)
         }

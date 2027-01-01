@@ -124,21 +124,25 @@ import ly.anoma.hex.typing.TypingBenchmark
         if (busy) null else test, noteLines = 6)
 }
 
-@Composable internal fun SwipeContactsRow(typing: TypingPreferences, revision: Int) {
+@Composable internal fun ContactNamesRow(typing: TypingPreferences, revision: Int, dictation: Boolean = false) {
+    fun set(value: Boolean) {
+        if (dictation) typing.voiceContacts = value else typing.swipeContacts = value
+    }
     val context = LocalContext.current
     var denied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        typing.swipeContacts = granted
+        set(granted)
         denied = !granted
     }
     val allowed = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-    val enabled = remember(revision) { typing.swipeContacts }
-    Toggle("Swipe contact names", if (denied || (enabled && !allowed))
+    val enabled = remember(revision) { if (dictation) typing.voiceContacts else typing.swipeContacts }
+    Toggle(if (dictation) "Dictate contact names" else "Swipe contact names", if (denied || (enabled && !allowed))
         "Contacts access is off. Allow Contacts in Android app permissions to use names."
+        else if (dictation) "Help Parakeet on NPU recognize first and last names in English. Only names are read. They stay on this phone."
         else "Use first and last names after phrases like “call” or “thanks,” in English. Names stay in memory on your phone. Requires autocorrect.",
         enabled && allowed, noteLines = Int.MAX_VALUE) { on ->
         denied = false
-        if (!on || allowed) typing.swipeContacts = on
+        if (!on || allowed) set(on)
         else permission.launch(Manifest.permission.READ_CONTACTS)
     }
 }

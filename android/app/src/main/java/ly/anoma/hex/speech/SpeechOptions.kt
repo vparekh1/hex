@@ -157,7 +157,9 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val fieldHints: List<String> = emptyList(),
                                    val cleanupMode: CleanupMode = CleanupMode.Smart,
                                    val typingHints: TypingVoiceHints? = null,
-                                   val npuEnglish: Boolean = false) {
+                                   val npuEnglish: Boolean = false,
+                                   val manualTerms: List<String> = vocabulary,
+                                   val npuContext: NpuHintContext? = null) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -329,6 +331,6 @@ internal class SpeechPreferences(private val context: Context) {
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
             if (customVocabulary) wordReplacements else emptyList(), candidates, cleanupMode = cleanupMode,
-            npuEnglish = fastEnglish && NpuSpeech.enabled(context))
+            npuEnglish = fastEnglish && NpuSpeech.enabled(context), manualTerms = terms)
     }
 }

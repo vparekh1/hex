@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import java.util.concurrent.Executor
 import ly.anoma.hex.speech.DictationEdit
+import ly.anoma.hex.speech.RecentVoiceWords
 import ly.anoma.hex.speech.DictationEdits
 import ly.anoma.hex.speech.DictationText
 import ly.anoma.hex.speech.Spoken
@@ -118,6 +119,15 @@ internal class KeyboardEngine(
     private var boundaryWords = emptyList<String>()
     private var boundaryKey = ""
     private var predictionId = 0L
+
+    // Attached by the IME only for an opted-in English NPU session. Do not read
+    // the field to collect typing. Count completed words from Hex key events.
+    var recentVoice: RecentVoiceWords? = null
+    private fun rememberVoice(text: String) {
+        val recent = recentVoice ?: return
+        if (word?.decoder?.model?.language == "en" && word?.standIn == false && !secure && learnsTyping &&
+            correctingField && !keyEventEditor && !exactField && feedback.voiceHints) recent.record(text)
+    }
 
     private fun journal(): TypingJournal? {
         val info = editor ?: return null
@@ -293,6 +303,7 @@ internal class KeyboardEngine(
             selStart = attribute.initialSelStart; selEnd = attribute.initialSelEnd
             return
         }
+        recentVoice = null
         tracker.finish()
         edited()
         // The previous field's word, composing region and all, is gone with it.
@@ -1011,6 +1022,7 @@ internal class KeyboardEngine(
         val declined = if (old.isNotEmpty() && sameSpelling(old, text) && feedback.autocorrect && journal() != null)
             preview?.replacement ?: w.replacement() else null
         if (replace(visible, inserted)) {
+            rememberVoice(committed)
             if (old.isNotEmpty()) {
                 if (declined != null) journal()?.record(old, declined, reject = true)
                 else journal()?.record(old, text)
@@ -1133,6 +1145,7 @@ internal class KeyboardEngine(
                     val final = if (w.knows(live.replacement)) live.replacement else w.replacement()
                         ?.takeUnless { feedback.blocked(lang, old, it) } ?: old
                     if (replace(live.replacement, "$final ")) {
+                        rememberVoice(final)
                         resetTyping()
                         if (final != old) undo = Undo(lang, old, final, speed)
                         afterSpace(now, advanceBefore(b, old.length, "$final "))
@@ -1143,6 +1156,7 @@ internal class KeyboardEngine(
                     repair = w.repair()
                 val fix = w.finish(' ', point, grid, ::smartWord) { orig, repl -> feedback.blocked(lang, orig, repl) }
                 if (fix != null && replace(fix.original, fix.replacement + " ")) {
+                    rememberVoice(fix.replacement)
                     cancelChip()
                     undo = Undo(lang, fix.original, fix.replacement, speed)
                     if (expectedCaret >= 0) recordExpectedCaret(expectedCaret + fix.replacement.length + 1 - fix.original.length)
@@ -1159,6 +1173,7 @@ internal class KeyboardEngine(
             it.token.isNotEmpty() && b == (it.before + it.token).takeLast(96) }?.token
         teachEnd(b); learnKept(b)
         val ok = commitToTarget(" ")
+        if (ok && !afterSwipe && w != null && w.token.isNotEmpty()) rememberVoice(w.token)
         if (ok && prior != null && retyped != null) journal()?.record(prior.second, retyped)
         resetTyping()
         if (ok) afterSpace(now, advanceBefore(b, 0, " "), repair) else inputDone()
@@ -1407,6 +1422,7 @@ internal class KeyboardEngine(
 
     /** The editor or the keyboard went away: forget the word, never carry it to the next field. */
     fun leave() {
+        recentVoice = null
         forgetBoundary()
         neural?.clear()
         tracker.finish(); main?.removeCallbacks(checkDictation)
@@ -1487,6 +1503,7 @@ internal class KeyboardEngine(
         val b = before()
         if (!endsWith(last.committed) || !replace(last.committed, last.original)) return false
         // A no-learning field still takes the undo; only the rejection is not remembered for next time.
+        recentVoice?.forget(last.replacement)
         if (learnsTyping) feedback.undo(last.language, last.original, last.replacement)
         if (' ' in last.original && feedback.neuralRepair && contextModel() != null) {
             if (keptRepairs.size < 64) keptRepairs.add(last.original)
@@ -1600,6 +1617,7 @@ internal class KeyboardEngine(
         val inserted = if (space) " $text" else text
         clearSpaces(); resetTyping()
         if (!commitToTarget(inserted)) return
+        rememberVoice(text)
         swiped = Swiped(text, alternatives); takenBack = null
         swipeAnchor = advanceBefore(b, 0, inserted)
         swipeAnchor?.let { contextModel()?.prefetch(it) }
@@ -1680,6 +1698,7 @@ internal class KeyboardEngine(
             val b = before()
             if (!sameAnchor(back.second, b) || !commitToTarget(text)) { forgetSwipe(); return false }
             takenBack = null
+            rememberVoice(text)
             swiped = Swiped(text, emptyList()); swipeAnchor = advanceBefore(b, 0, text)
             showStrip(emptyList()); inputDone(); return true
         }
@@ -1692,6 +1711,8 @@ internal class KeyboardEngine(
         val b = before()
         if (!sameAnchor(swipeAnchor, b) || !replace(s.word, text)) { forgetSwipe(); return false }
         val alternatives = (listOf(s.word) + s.alternatives.filter { it != text }).take(3)
+        recentVoice?.forget(s.word)
+        rememberVoice(text)
         swiped = Swiped(text, alternatives); swipeAnchor = advanceBefore(b, s.word.length, text)
         showSwipeChoices(text, alternatives)
         return true
@@ -1708,6 +1729,7 @@ internal class KeyboardEngine(
         continuation.clear(); clearSpaces(); resetTyping()
         val left = advanceBefore(b, s.word.length, "")
         swiped = null
+        recentVoice?.forget(s.word)
         retries.tookBack(s.word, left)
         takenBack = s.word to left
         showStrip(listOf(Suggestion(s.word, Suggestion.Kind.Word)))
