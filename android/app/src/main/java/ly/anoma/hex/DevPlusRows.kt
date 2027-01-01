@@ -47,14 +47,13 @@ import ly.anoma.hex.typing.TypingBenchmark
             installed -> {
                 Entry("Qwen3-1.7B", "Verified 4-bit model. Runs on this device. " + status,
                     if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = 5)
-                val running by QwenWorker.cpuTest.collectAsState()
-                val result by QwenWorker.cpuResult.collectAsState()
+                val running by QwenWorker.benchmark.collectAsState()
                 val state by QwenWorker.backend.collectAsState()
                 val backend = state ?: remember(app) { QwenWorker.current(app) }
                 Rule()
                 when {
-                    running -> Entry(if (backend.enabled) "Qwen on Vulkan" else "Qwen on CPU",
-                        "The CPU test leaves your selected backend unchanged.", noteLines = 4)
+                    running != null -> Entry(if (backend.enabled) "Qwen on Vulkan" else "Qwen on CPU",
+                        "Dictation uses Smart during the test. Your selection stays the same.", noteLines = 4)
                     backend.testing -> {
                         val progress by QwenWorker.testStatus.collectAsState()
                         Entry("Testing Vulkan", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
@@ -66,12 +65,30 @@ import ly.anoma.hex.typing.TypingBenchmark
                         "Test Vulkan", { QwenWorker.test(app) }, noteLines = Int.MAX_VALUE)
                 }
                 if (!backend.testing) {
-                    Rule()
-                    Entry("Qwen CPU benchmark", result.ifBlank {
-                        "Estimate the wait after 2, 3 and 5 minutes of English dictation with Rambler. Uses fixed text, no microphone."
-                    }, if (running) "Cancel" else "Test", {
-                        if (running) QwenWorker.cancelCpuTest() else QwenWorker.benchmarkCpu(app)
-                    }, titleLines = 2, noteLines = Int.MAX_VALUE)
+                    for (kind in QwenWorker.Benchmark.entries) {
+                        val result by kind.result.collectAsState()
+                        val compare = kind == QwenWorker.Benchmark.Compare
+                        val title = if (compare) "Qwen CPU vs Vulkan" else "Qwen CPU benchmark"
+                        Rule()
+                        val needsVulkan = compare && !backend.enabled
+                        val note = when {
+                            needsVulkan -> "Tap Test Vulkan above first to compare Rambler on CPU and GPU."
+                            result.isNotBlank() -> result
+                            compare -> "Compare the wait after Stop for the same 2, 3 and 5 minutes of English dictation. Uses fixed text, no microphone."
+                            else -> "Estimate the wait after 2, 3 and 5 minutes of English dictation with Rambler. Uses fixed text, no microphone."
+                        }
+                        val label = when {
+                            running == kind -> "Cancel"
+                            compare -> "Compare"
+                            else -> "Test"
+                        }
+                        val action: (() -> Unit)? = when {
+                            running == kind -> QwenWorker::cancelBenchmark
+                            running != null || needsVulkan -> null
+                            else -> { { QwenWorker.startBenchmark(app, kind) } }
+                        }
+                        Entry(title, note, label, action, titleLines = 2, noteLines = Int.MAX_VALUE)
+                    }
                 }
                 if (confirm) {
                     Rule()

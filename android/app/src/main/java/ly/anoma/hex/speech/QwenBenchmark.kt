@@ -3,9 +3,9 @@ package ly.anoma.hex.speech
 import java.util.Locale
 import java.util.concurrent.CancellationException
 
-/** No microphone, transcription or Smart time. Inject a clock and CPU runner so
+/** No microphone, transcription or Smart time. Inject a clock and model runner so
  * the scheduling calculation and correctness checks can be tested separately. */
-internal object QwenCpuBenchmark {
+internal object QwenBenchmark {
     data class Sample(val key: String, val text: String)
     val samples = listOf(
         Sample("Anika", "Please do not send the report to Anika until 2:30. We still have a couple of changes to make and I really want to check the dates again. I know I mentioned this yesterday but I just want to make sure everyone has the right copy. When the new version is ready please put it in the shared folder and let me know. I can review it again after lunch."),
@@ -22,63 +22,100 @@ internal object QwenCpuBenchmark {
     private fun words(text: String) = text.split(Regex("\\s+")).size
     private fun seconds(ms: Long) = String.format(Locale.US, "%.1f s", ms / 1000.0)
 
-    fun measure(loadMs: Long, cancelled: () -> Boolean, progress: (String) -> Unit,
-                clock: () -> Long, run: (ByteArray, Boolean) -> String?): String {
+    const val BUDGET_MS = 12_000
+
+    data class Wait(val minutes: Int, val ms: Long, val fallbacks: Int) {
+        fun label() = seconds(ms) + if (fallbacks > 0) " (fallback)" else ""
+    }
+
+    data class Report(
+        val waits: List<Wait>, val loadMs: Long, val workMs: Long,
+        val accepted: Int, val preserved: Int, val input: Int, val output: Int
+    ) {
+        fun summary() = "$accepted/10 accepted · ${10 - accepted} fallbacks · $preserved/10 passed key detail checks. " +
+            "$input → $output words. Load ${seconds(loadMs)}, Rambler work ${seconds(workMs)}."
+
+        fun single() = "Estimated Rambler wait after Stop at 140 words/min, Qwen only.\n" +
+            waits.joinToString("\n") { "≈${it.minutes} min · ${it.label()}" } + "\n" + summary()
+    }
+
+    fun compare(cpu: Report, vulkan: Report): String = buildString {
+        appendLine("Estimated wait after Stop at 140 words/min, Qwen only.")
+        for ((a, b) in cpu.waits.zip(vulkan.waits)) {
+            appendLine("${a.minutes} min · CPU ${a.label()} · Vulkan ${b.label()}")
+            // A rejected rewrite anywhere in the recording makes the workloads unequal.
+            val delta = a.ms - b.ms
+            appendLine(when {
+                a.fallbacks + b.fallbacks > 0 -> "Skipped comparison due to fallback."
+                delta >= 100 -> "Vulkan saves ${seconds(delta)}."
+                delta <= -100 -> "CPU saves ${seconds(-delta)}."
+                else -> "Within 0.1 s."
+            })
+        }
+        appendLine("CPU · ${cpu.summary()}")
+        appendLine("Vulkan · ${vulkan.summary()}")
+        append("Excludes speech recognition and Smart.")
+    }
+
+    private data class Timing(val result: String?, val prefill: Long, val latency: Long)
+
+    private fun sample(text: String, ramble: Boolean, cancelled: () -> Boolean,
+                       clock: () -> Long, run: (ByteArray, Boolean) -> String?): Timing {
         fun checkRunning() { if (cancelled()) throw CancellationException() }
-        val waits = mutableListOf<String>()
+        checkRunning()
+        val start = clock()
+        val prepared = run(TranscriptGuard.prefix(ramble).encodeToByteArray(), true)
+        checkRunning()
+        val after = clock()
+        val result = if (prepared == null) null else run(TranscriptGuard.prompt(text, ramble), false)?.trim()
+        checkRunning()
+        val latency = clock() - after
+        val accepted = result?.takeIf { latency <= BUDGET_MS && TranscriptGuard.accept(text, it, ramble) }
+        return Timing(accepted, after - start, latency)
+    }
+
+    fun rambler(loadMs: Long, cancelled: () -> Boolean, progress: (String) -> Unit,
+                clock: () -> Long, run: (ByteArray, Boolean) -> String?): Report {
+        val waits = mutableListOf<Wait>()
         var available = loadMs
         var accepted = 0
         var preserved = 0
         var time = 0L
         var input = 0
         var output = 0
-        var fallback = 0
-        fun sample(text: String, ramble: Boolean): Pair<String?, Long> {
-            checkRunning()
-            val start = clock()
-            val prepared = run(TranscriptGuard.prefix(ramble).encodeToByteArray(), true)
-            checkRunning()
-            val after = clock()
-            val result = if (prepared == null) null else run(TranscriptGuard.prompt(text, ramble), false)?.trim()
-            checkRunning()
-            val latency = clock() - after
-            if (ramble) {
-                val boundary = (input * 60_000L + 70) / 140
-                // The warmup starts as soon as the previous section is done.
-                available = maxOf(boundary, available + after - start) + latency
-                time += latency + after - start
-            }
-            return result?.takeIf { latency <= 12_000 && TranscriptGuard.accept(text, it, ramble) } to latency
-        }
         for ((index, item) in samples.withIndex()) {
-            progress("Rambler ${index + 1}/${samples.size} · CPU only. Dictation uses Smart during the test.")
+            val count = index + 1
+            progress("Rambler $count/${samples.size}")
             val n = words(item.text)
             input += n
-            val result = sample(item.text, true).first
+            val (result, prefill, latency) = sample(item.text, true, cancelled, clock, run)
+            val boundary = (input * 60_000L + 70) / 140
+            // Prefill can overlap speech. Decode waits for both the text and the worker.
+            available = maxOf(boundary, available + prefill) + latency
+            time += latency + prefill
             if (result != null) {
                 accepted++
                 if (Regex("\\b${item.key}\\b", RegexOption.IGNORE_CASE).containsMatchIn(result) &&
                     (index != 0 || "2:30" in result)) preserved++
-            } else fallback++
-            output += if (result == null) n else words(result)
-            if (index + 1 in listOf(4, 6, 10)) {
-                val wait = available - (input * 60_000L + 70) / 140
-                val suffix = if (result == null) " (fallback)" else ""
-                waits += "≈${(index + 1) / 2} min · ${seconds(wait)}$suffix"
             }
+            output += if (result == null) n else words(result)
+            if (count in listOf(4, 6, 10)) waits += Wait(count / 2, available - boundary, count - accepted)
         }
+        return Report(waits, loadMs, time, accepted, preserved, input, output)
+    }
+
+    fun measure(loadMs: Long, cancelled: () -> Boolean, progress: (String) -> Unit,
+                clock: () -> Long, run: (ByteArray, Boolean) -> String?): String {
+        val report = rambler(loadMs, cancelled, progress, clock, run)
         progress("Checking Intelligent on two fixed sentences…")
         var exact = 0
         var intelligent = 0L
         for ((inputText, _) in VulkanCheck.cases) {
-            val (answer, ms) = sample(inputText, false)
-            intelligent += ms
-            if (answer == inputText) exact++
+            val timing = sample(inputText, false, cancelled, clock, run)
+            intelligent += timing.latency
+            if (timing.result == inputText) exact++
         }
-        return "Estimated Rambler wait after Stop at 140 words/min, Qwen only.\n" +
-            waits.joinToString("\n") + "\n$accepted/10 accepted · $fallback fallbacks · $preserved/10 passed key detail checks. " +
-            "$input → $output words. Load ${seconds(loadMs)}, Rambler work ${seconds(time)}. " +
-            "Intelligent $exact/2 exact, ${seconds(intelligent / 2)} average after prefill. " +
+        return report.single() + " Intelligent $exact/2 exact, ${seconds(intelligent / 2)} average after prefill. " +
             "Excludes speech recognition and Smart."
     }
 }
