@@ -68,6 +68,21 @@ Hex needs a readable Android image clip. A copied link stays a link. Hex skips c
 
 Hex saves a private copy of each new screenshot, even while the keyboard is hidden. If Android stops the keyboard service, Hex checks for missed captures when it restarts. Only screenshots taken after opt-in within the last hour qualify. The same history limits, file size limits and pin controls apply. Hex skips password and no-learning fields. Images saved automatically are kept out of the system clipboard. Deleting a gallery image leaves the saved copy intact, and deleting the copy leaves the original in your gallery. Disabling automatic saving stops future imports. Disable **Clipboard images** to delete all stored images and pins.
 
+## Try Parakeet on Hexagon
+
+On Snapdragon 8 Elite Gen 5 (SM8850), open **Settings → Labs → Dictation** and keep **Faster English dictation** enabled and downloaded. The 110M CPU model is the fallback. Set the dictation language to **English**. Translation and automatic selection among multiple languages continue to use the standard speech engine.
+
+1. Under **Parakeet on NPU**, download NVIDIA Parakeet TDT 0.6B v3. The pinned Qualcomm AI Hub Models 0.70.0 ONNX archive is 2.27 GB. Allow 7 GB of free space for installation. Keep Hex open on Wi-Fi.
+2. Turn on **Parakeet on NPU**. The first check unpacks the verified graphs and compiles them for Hexagon v81. Allow up to four minutes. Hex reloads the compiled graphs and transcribes the built-in 11-second clip. Activation requires both phrases, including “not”, with CPU fallback disabled inside ONNX Runtime. The reported time excludes model loading, cleanup and insertion.
+3. Dictate normally. **Labs → Diagnostics → Last dictation** reports the actual engine used for the last section. Compare **text inserted** for the total wait from Stop. The existing CPU speed test stays unchanged.
+4. Turn the switch off to return to Faster English on CPU. **Remove** deletes the optional model and compiled files. A firmware change requires a new check.
+
+The app runs the encoder, predictor and joint network in a separate local service via ONNX Runtime QNN. Feature extraction and token selection run on the CPU. The service drops its sessions after 90 seconds idle. An unavailable driver, lost service or timeout returns dictation to the CPU. A blank decode retries the same in-memory audio on the CPU. No recording is saved. Single-token hint matches can influence close calls. Custom spelling and word replacement rules still apply after recognition.
+
+NPU dictation starts transcribing during pauses after five seconds or at quiet points around 10–12 seconds during continuous speech to fit the fixed model window. This can split a word. S1-mini acceleration is selected independently. The NPU switch starts off. Only Dev Plus includes the pinned v81 libraries and ONNX Runtime. The model is [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0) converted by [Qualcomm AI Hub](https://aihub.qualcomm.com/models/parakeet_tdt).
+
+For a Linux host check of the real model and Android decoder, run `bash android/devplus/smoke/parakeet.sh` with Kotlin and JDK 21 installed. This uses a temporary download and runs the three graphs on the host CPU. Hex verifies the NPU separately on the phone.
+
 ## Choose a cleanup mode
 
 In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and tap **Keyboard cleanup**. You can also choose **Cleanup mode** from the keyboard menu. The keyboard shortcut turns on cleanup. Select English and a style other than Verbatim. Only English keyboard dictation uses the added models. Verbatim, translation, other languages and non-keyboard recording retain their existing behavior.
@@ -83,7 +98,7 @@ The keyboard preloads weights while recording. S1-mini has 2,048 context tokens,
 
 ## Long dictation
 
-Dev Plus records up to 30 minutes. During English keyboard dictation with Intelligent or Rambler, Hex can send completed sections for transcription and cleanup at a 480 ms pause after five seconds. All modes still prefer a 400 ms pause after 24 seconds or a quiet point between 27 and 30 seconds of continuous speech. Continuous speech can split a word. Text is inserted together after Stop, in order, once the tail and queued work finish. Cancel discards the entire session. No audio is written to storage. Each section has independent cleanup context, so review the joins before sending.
+Dev Plus records up to 30 minutes. During English keyboard dictation with Intelligent or Rambler, Hex can send completed sections for transcription and cleanup at a 480 ms pause after five seconds. On CPU, all modes still prefer a 400 ms pause after 24 seconds or a quiet point between 27 and 30 seconds of continuous speech. Continuous speech can split a word. Text is inserted together after Stop, in order, once the tail and queued work finish. Cancel discards the entire session. No audio is written to storage. Each section has independent cleanup context, so review the joins before sending.
 
 ## Optional accelerators
 

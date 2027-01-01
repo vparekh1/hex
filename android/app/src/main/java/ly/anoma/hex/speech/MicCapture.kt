@@ -349,7 +349,7 @@ internal class MicCapture(
             val raw = heard.text ?: error("No speech model result")
             val formatted = if (place == DictationPlace.Keyboard) {
                 SpokenText.format(raw, options) { spoken ->
-                    DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster,
+                    DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran.let { it == RanOn.Faster || it == RanOn.Npu },
                         note = { ticket.cleanupNote = it }) { ticket.cancelled }
                 }
             } else SpokenText.format(raw, options)
@@ -410,7 +410,8 @@ internal class MicCapture(
             clean && cleanupMode.usesS1 && !translate && style != Style.Verbatim &&
                 spoken == DictationLanguage.English && candidates.all { it == DictationLanguage.English }
         }
-        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses)
+        val npu = ticket.options.npuEnglish && engineFor(ticket.options) == Engine.English
+        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu)
         val pcm = ShortArray(block)
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

@@ -25,7 +25,7 @@ internal sealed interface EnglishResult {
 
 /** The model that wrote a dictation, for Labs › Diagnostics' last dictation: today's, the faster one, or today's after the
  * faster one couldn't run ([Unready] says why) or failed. */
-internal enum class RanOn { Standard, Faster, NoFile, LowMemory, LoadFailed, FasterFailed }
+internal enum class RanOn { Standard, Faster, Npu, NoFile, LowMemory, LoadFailed, FasterFailed }
 
 /** What Labs › Automatic listens for the language chose for a dictation among [candidates] (the keyboard's language first):
  * the one it was written in ([chosen], an index), each candidate's probability among them and the choice's microseconds.
@@ -45,8 +45,14 @@ internal data class Decoded(val text: String?, val ran: RanOn = RanOn.Standard, 
 /** Runs the faster model on [pcm] when [engine] says so. When it can't, or it fails, the same audio goes to today's
  * model, so nothing said is lost; only a dictation the person discarded ([abandoned]) is not tried again. */
 internal fun transcribe(engine: Engine, pcm: ShortArray, count: Int, abandoned: () -> Boolean,
-                        english: (ShortArray, Int) -> EnglishResult, standard: (ShortArray, Int) -> String?): Decoded {
+                        english: (ShortArray, Int) -> EnglishResult, standard: (ShortArray, Int) -> String?,
+                        npu: (() -> String?)? = null): Decoded {
     if (engine == Engine.Standard) return Decoded(standard(pcm, count))
+    if (npu != null) {
+        val text = npu()
+        if (abandoned()) return Decoded(null, RanOn.Npu)
+        if (!text.isNullOrBlank()) return Decoded(text, RanOn.Npu)
+    }
     return when (val result = english(pcm, count)) {
         is EnglishResult.Text -> Decoded(result.text, RanOn.Faster)
         is EnglishResult.Unavailable -> Decoded(standard(pcm, count), when (result.why) {

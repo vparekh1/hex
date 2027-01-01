@@ -542,6 +542,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Toggle(stringResource(R.string.fast_english), stringResource(R.string.fast_english_detail, size),
                                     fastEnglish, noteLines = Int.MAX_VALUE) {
                                     speech.fastEnglish = it
+                                    if (!it) NpuSpeech.disable(context)
                                     // Off is the person's choice: Labs › Pick the English model for this phone never turns it
                                     // on again.
                                     speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(it, speech.fastEnglishOffByHand)
@@ -565,10 +566,12 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                         ModelStore.State.Ready -> Entry(stringResource(R.string.fast_english_ready, size),
                                             value = stringResource(R.string.fast_english_delete),
                                             action = {
+                                                NpuSpeech.disable(context)
                                                 ModelStore.english.delete(context); speech.fastEnglish = false
                                                 speech.fastEnglishOffByHand = ModelChoice.offByHandWhenFasterEnglishTurned(false, speech.fastEnglishOffByHand)
                                             })
                                     }
+                                    if (BuildConfig.DEBUG) NpuSpeech.Settings(context, english == ModelStore.State.Ready)
                                 }
                                 Rule()
                                 // Labs › Pick the English model for this phone: off, nothing is measured or kept, and turning it

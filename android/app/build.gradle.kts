@@ -1,3 +1,4 @@
+import java.io.OutputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -160,6 +161,7 @@ android {
         }
     }
     sourceSets["release"].java.srcDir("src/play/java")
+    for (type in listOf("release", "preview")) sourceSets[type].java.srcDir("src/nonPlus/java")
     // Labs › Diagnostics' speed-test clip ships only where the page does.
     sourceSets["debug"].assets.srcDir("src/diagnostics/assets")
     sourceSets["preview"].assets.srcDir("src/diagnostics/assets")
@@ -218,9 +220,25 @@ val verifyTypingModels by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(prepareSpeechModel, prepareDictationSounds, verifyInter, verifyTypingModels) }
-// Every native library the APK ships, Hex's own and AndroidX's prebuilt ones, gets the check Hex's get when they are built
-// (src/main/cpp/check-imports.cmake): no call that starts, replaces or traces a process or loads a shared object, and
-// nothing exported but JNI entry points.
+// Dev Plus only. FastRPC needs an actual directory containing its v81 DSP skeleton.
+// The vendor runtime loads the HTP backend and exposes a non-JNI ABI. Allow only
+// these exact Maven binaries, before stripping. All other libraries keep the import check.
+val parakeetRuntime = mapOf(
+    "libQnnHtp.so" to "ebf19c66128da2169176d298b30fcd149d14e2d03f96e629538e26f56b7e2d7d",
+    "libQnnHtpPrepare.so" to "1e6e63467675a12562b6f317c39345144fb7383dd4d0314b4bde0d25d2b17f59",
+    "libQnnHtpV81Skel.so" to "5e858eb739f75ab155d58977c9ab4fa678376881d4dae5cc260fb1cf2eab14c1",
+    "libQnnHtpV81Stub.so" to "c610ff7a508fa4abb44ef90e2f490035879fa9c19314bac9b2faed3b4aa5cc45",
+    "libQnnSystem.so" to "460e782ff0d4de0ff89e1fbf2f4d8a7f96a0b86203d1de0b6db7413d37bc90af",
+    "libonnxruntime.so" to "f1caf5448b86fb5ab6584f26c219786dc3c807d20b2bc02667782c2dd3c7a32c",
+    "libonnxruntime4j_jni.so" to "2483a05bd68484eb6f68cca5e4ff505184d0fb94cc576ef59592cfe072bc0c6e",
+)
+androidComponents.onVariants(androidComponents.selector().withBuildType("debug")) { variant ->
+    variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    variant.packaging.jniLibs.keepDebugSymbols.addAll(parakeetRuntime.keys.map { "**/$it" })
+    variant.packaging.jniLibs.excludes.addAll(
+        listOf("**/libQnnGpu.so", "**/libQnnDsp*.so", "**/libQnnHtpV6*.so", "**/libQnnHtpV7*.so")
+    )
+}
 tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview)NativeLibs")) }.configureEach {
     val script = file("src/main/cpp/check-imports.cmake")
     val cmake = android.sdkDirectory.resolve("cmake/3.22.1/bin/cmake")
@@ -229,7 +247,16 @@ tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview)NativeLibs")
         val tool = nm.first { it.canExecute() }
         val libraries = outputs.files.asFileTree.matching { include("**/*.so") }.files
         check(libraries.isNotEmpty()) { "No native libraries to check" }
+        val pins = if (name == "mergeDebugNativeLibs") parakeetRuntime else emptyMap()
+        check(libraries.map { it.name }.containsAll(pins.keys)) { "Missing pinned NPU library" }
         for (library in libraries) {
+            val expected = pins[library.name]
+            if (expected != null) {
+                val digest = MessageDigest.getInstance("SHA-256")
+                library.inputStream().use { input -> DigestInputStream(input, digest).copyTo(OutputStream.nullOutputStream()) }
+                check(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "Unexpected binary: $library" }
+                continue
+            }
             val process = ProcessBuilder(cmake.path, "-DNM=${tool.path}", "-DLIB=${library.path}", "-P", script.path)
                 .redirectErrorStream(true).start()
             val output = process.inputStream.bufferedReader().readText()
@@ -238,7 +265,22 @@ tasks.matching { it.name.matches(Regex("merge(Debug|Release|Preview)NativeLibs")
     }
 }
 
+// Retain the vendor license and third-party notices that sit at the root of the AAR.
+val qnnAar by configurations.creating { isTransitive = false }
+val qnnRuntime = "com.qualcomm.qti:qnn-runtime:2.51.0"
+val qnnNotices by tasks.registering(Sync::class) {
+    from(zipTree(qnnAar.elements.map { it.single().asFile })) {
+        include("LICENSE.pdf", "NOTICE.txt")
+        into("qnn")
+    }
+    into(layout.buildDirectory.dir("generated/hexQnnNotices"))
+}
+android.sourceSets["debug"].assets.srcDir(layout.buildDirectory.dir("generated/hexQnnNotices"))
+tasks.matching { it.name == "mergeDebugAssets" }.configureEach { dependsOn(qnnNotices) }
 dependencies {
+    qnnAar("$qnnRuntime@aar")
+    debugImplementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") { isTransitive = false }
+    debugImplementation(qnnRuntime)
     implementation("androidx.activity:activity-compose:1.10.1")
     // The style bundle Android's password managers require to render inline suggestions in the strip.
     implementation("androidx.autofill:autofill:1.1.0")

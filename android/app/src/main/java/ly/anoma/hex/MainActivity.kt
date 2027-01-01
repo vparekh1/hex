@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
         refresh()
         ModelStore.small.refresh(this)
         ModelStore.english.refresh(this)
+        if (BuildConfig.DEBUG) NpuSpeech.refresh(this)
         setContent {
             HexTheme {
                 BackHandler(page == 2) { go(1) }

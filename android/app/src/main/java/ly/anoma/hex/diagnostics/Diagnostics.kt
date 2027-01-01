@@ -564,6 +564,7 @@ private fun schedLine(parts: Map<String, String>) = parts.entries.joinToString("
 internal fun ranOn(ran: RanOn) = when (ran) {
     RanOn.Standard -> "standard dictation"
     RanOn.Faster -> "faster English dictation"
+    RanOn.Npu -> "Parakeet TDT 0.6B v3 on Hexagon NPU"
     RanOn.NoFile -> "standard dictation, as faster English dictation's download is missing or failed its check"
     RanOn.LowMemory -> "standard dictation, as the phone was low on memory for faster English dictation"
     RanOn.LoadFailed -> "standard dictation, as faster English dictation's model didn't load"
@@ -588,7 +589,8 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
     val timings = t.timings?.takeIf { it.size >= 7 }
     if (timings != null) append("; ${threadWords(timings)}, encoder window ${if (timings[5] == 0L) "full" else "${timings[5]}"}")
     else if (t.threads > 0) append("; ${t.threads} threads")
-    append("; model ").append(when (t.model) {
+    if (t.ran == RanOn.Npu) append('\n')
+    else append("; model ").append(when (t.model) {
         ModelAtTick.Loaded -> "already loaded"
         ModelAtTick.LoadedWhileSpeaking -> "loaded while you spoke"
         ModelAtTick.Loading -> "still loading at $mark, ready ${t.modelReadyMs} ms after"
@@ -606,8 +608,9 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
         val prompt = timings[4] / 1000
         append("; encoder $encoder ms, decoder $decoder ms, prompt $prompt ms, other ${maxOf(0, wall - encoder - decoder - prompt)} ms")
     }
-    append("; processor ").append(if (t.cpuMs < 0) "not readable" else "${t.cpuMs} ms")
-    if (t.cpuMs >= 0 && wall > 0) append(String.format(Locale.ROOT, ", %.1f× the decode's wall time", t.cpuMs.toDouble() / wall))
+    if (t.ran == RanOn.Npu) append(" (includes communication with the NPU service)")
+    else append("; processor ").append(if (t.cpuMs < 0) "not readable" else "${t.cpuMs} ms")
+    if (t.ran != RanOn.Npu && t.cpuMs >= 0 && wall > 0) append(String.format(Locale.ROOT, ", %.1f× the decode's wall time", t.cpuMs.toDouble() / wall))
     append('\n')
     // hexspeech.cpp decoded it again without the custom vocabulary or learned words (its againWhy).
     if (timings != null && timings.size >= 10 && timings[8] > 0) {

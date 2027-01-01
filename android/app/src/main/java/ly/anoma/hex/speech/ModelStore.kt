@@ -38,10 +38,11 @@ internal fun waitsForWifi(mobileDataChosen: Boolean, unmetered: Boolean?) = !mob
 internal interface OfflineScreen
 
 /** Hex's network operation: an explicit, fixed model GET from Hex's own screens, each file pinned by revision, size and
- * SHA-256 ([small] from setup or Dictation settings, [english] from Labs or, with Labs › Pick the English model for this
- * phone, when Hex is opened). The keyboard never calls it. A wifiFirst download (both models, whoever asked) waits for
+ * SHA-256. [small] is available during setup and [english] in Labs. Dev Plus adds the optional Parakeet ZIP.
+ * Labs › Pick the English model for this
+ * phone can request [english] when Hex opens. The keyboard never calls it. A wifiFirst download waits for
  * an unmetered network ([State.WaitingForWifi]) unless the person chooses mobile data. */
-internal class ModelStore private constructor(private val name: String, private val size: Long, private val hash: String,
+internal class ModelStore(private val name: String, private val size: Long, private val hash: String,
                                               private val url: String, private val extension: String,
                                               internal val wifiFirst: Boolean = false) {
     companion object {
@@ -297,8 +298,13 @@ internal class ModelStore private constructor(private val name: String, private 
         var target = URL(url)
         repeat(6) {
             val host = target.host.lowercase(java.util.Locale.ROOT)
-            if (target.protocol != "https" || target.userInfo != null || target.port !in listOf(-1, 443) ||
-                !(host == "huggingface.co" || host.endsWith(".cdn.hf.co") || host == "cas-bridge.xethub.hf.co")) throw Failure(Problem.Server)
+            val allowed = if (extension == "zip") {
+                host == "qaihub-public-assets.s3.us-west-2.amazonaws.com" && target.toString() == url
+            } else {
+                host == "huggingface.co" || host.endsWith(".cdn.hf.co") || host == "cas-bridge.xethub.hf.co"
+            }
+            if (!allowed || target.protocol != "https" || target.userInfo != null || target.port !in listOf(-1, 443))
+                throw Failure(Problem.Server)
             val http = target.openConnection() as HttpsURLConnection
             try {
                 http.instanceFollowRedirects = false

@@ -35,7 +35,11 @@ internal interface Recognizer {
 internal const val LOW_MEMORY_NOTE = "Low on memory: used standard dictation."
 
 internal class LocalSpeech(private val app: Context) : Recognizer {
-    override fun prepare(options: SpeechOptions) = SpeechModel.prepare(app, engineFor(options))
+    override fun prepare(options: SpeechOptions): Boolean {
+        val engine = engineFor(options)
+        if (options.npuEnglish && engine == Engine.English) NpuSpeech.prepare(app)
+        return SpeechModel.prepare(app, engine)
+    }
     override fun decode(pcm: ShortArray, count: Int, options: SpeechOptions, job: Long): Heard {
         val decoded = SpeechModel.decode(app, pcm, count, options, job)
         return Heard(decoded.text, if (decoded.lowMemory && lowMemoryNoteDue()) LOW_MEMORY_NOTE else null,
@@ -142,6 +146,12 @@ internal object SpeechModel {
         decodeAt = 0L; decodeCpu = -1L; whisperRan = false
         val hints = options.decoderHints
         val decoded = transcribe(engineFor(options), pcm, count, { abandoned == job },
+            npu = if (!options.npuEnglish) null else ({
+                decodeStarts()
+                NpuSpeech.decode(app, pcm, count, hints) { abandoned == job }?.let { text ->
+                    runCatching { SpokenNumbers.digits(text, options.recognitionHints) }.getOrDefault(text)
+                }
+            }),
             english = { audio, n -> openEnglish(app) ?: decodeEnglish(app, audio, n, hints, job, options.recognitionHints) },
             standard = { audio, n -> decodeStandard(app, audio, n, options.languages.joinToString(",") { it.code }, options.translate,
                 whisperPrompt(hints), job) })
@@ -150,7 +160,7 @@ internal object SpeechModel {
         val processor = cpuMs().let { if (it < 0 || decodeCpu < 0) -1L else it - decodeCpu }
         val choice = languageChoice(options.candidates)
         spent = Spent(job, started, ended, processor, if (whisperRan) runCatching { Whisper.timings() }.getOrNull() else null,
-            opened != before, decoded.ran, threads, choice)
+            opened != before, decoded.ran, if (decoded.ran == RanOn.Npu) 0 else threads, choice)
         keep()
         return decoded.copy(choice = choice)
     }
