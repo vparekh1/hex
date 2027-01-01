@@ -227,7 +227,8 @@ internal class SpatialDecoder(val model: TypingModel) {
      * word one key off (#3378), the word's taps each moved by one key ([ShiftedHand.taps]), asked for only for a spelling
      * no dictionary knows; null leaves them out. */
     fun decide(typed: String, taps: List<Tap>, previous: Int, swears: Boolean, letterSpaces: Boolean = false,
-               shifted: (() -> List<List<Tap>>)? = null, context: TypingScores? = null): Decision {
+               shifted: (() -> List<List<Tap>>)? = null, context: TypingScores? = null,
+               history: List<TypingJournal.Choice> = emptyList()): Decision {
         val none = Decision(null, emptyList())
         if (typed.length !in 2..32 || taps.size != typed.length || model.neverSuggest.blocks(typed, swears, previous) ||
             typed.any { model.code(it) == 0 || it == '\'' }) return none
@@ -291,6 +292,8 @@ internal class SpatialDecoder(val model: TypingModel) {
         }
         if (shifted != null && !knownLiteral && typed.length >= ShiftedHand.MIN_LETTERS)
             shiftedReading(shifted(), taps.size, previous, swears)?.let(readings::add)
+        if (model.language == "en" && yours < 0)
+            NeuralRanking.familiarTaps(history, typed, knownLiteral, readings, lmWeight)
         if (context != null) NeuralRanking.taps(context, model, previous, typed, knownLiteral, personal, readings, lmWeight)
         readings.sortWith(compareBy<Reading> { it.cost }.thenBy { it.text })
         val best = readings.firstOrNull()

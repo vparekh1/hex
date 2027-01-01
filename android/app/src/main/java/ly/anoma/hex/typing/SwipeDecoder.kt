@@ -617,7 +617,8 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
  * model, English's contractions and your own words, ranked with a rare name costing more. [prepare] on the
  * main thread before a swipe; [decode] and [ranked] may then run on any thread. */
 internal class SwipeReader @JvmOverloads constructor(private val spatial: SpatialDecoder,
-    private val names: Map<String, String> = emptyMap()) {
+    private val names: Map<String, String> = emptyMap(),
+    private val history: List<TypingJournal.Choice> = emptyList()) {
     val model get() = spatial.model
     private val decoder = SwipeDecoder(spatial.model)
     private var builtFrom: PersonalWords? = null
@@ -641,7 +642,10 @@ internal class SwipeReader @JvmOverloads constructor(private val spatial: Spatia
         built = true; builtFrom = personal
         val words = (if (model.language == "en") contractions.map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.costOfContraction(it), true) }
             else emptyList()) + personal?.words.orEmpty().map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) } +
-            activeNames.keys.map { SwipeDecoder.ExtraWords.Word(it, 8.5) }
+            activeNames.keys.map { SwipeDecoder.ExtraWords.Word(it, 8.5) } +
+            history.map { it.word.lowercase() }.filter {
+                model.index(it) < 0 && it !in activeNames && personal?.owns(it) != true
+            }.map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) }
         decoder.extra = if (words.isEmpty()) null else SwipeDecoder.ExtraWords(model, words)
     }
 
@@ -664,9 +668,12 @@ internal class SwipeReader @JvmOverloads constructor(private val spatial: Spatia
             return i < 0 || model.unigramCost(i) > COMMON_NAME_COST
         }
         val ranked = candidates.map { it.text to (it.cost + if (rareName(it.text)) NAME_COST else 0.0) }.sortedBy { it.second }
-        val order = if (scores == null) ranked.map { it.first }
-            else NeuralRanking.swipe(scores, model, previous, spatial.personal, ranked, strength, activeNames.keys)
-        return if (activeNames.isEmpty()) order else order.map { activeNames[it] ?: it }
+        val order = if (scores == null && history.isEmpty()) ranked.map { it.first }
+            else NeuralRanking.swipe(scores, model, previous, spatial.personal, ranked, strength, activeNames.keys, history)
+        if (activeNames.isEmpty() && history.isEmpty()) return order
+        return order.map { word -> activeNames[word] ?: history.firstOrNull {
+            it.word.equals(word, true) && model.index(word) < 0
+        }?.word ?: word }
     }
 
     companion object {

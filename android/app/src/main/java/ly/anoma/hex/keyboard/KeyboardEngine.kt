@@ -129,12 +129,51 @@ internal class KeyboardEngine(
             correctingField && !keyEventEditor && !exactField && feedback.voiceHints) recent.record(text)
     }
 
-    private fun journal(): TypingJournal? {
+    private fun journal(style: Boolean = false): TypingJournal? {
         val info = editor ?: return null
         if (secure || !correctingField || !learnsTyping || exactField || keyEventEditor || word?.standIn != false ||
-            word?.decoder?.model?.language != "en" || !feedback.journal.enabled ||
+            word?.decoder?.model?.language != "en" ||
+            !(if (style) feedback.journal.learnStyle else feedback.journal.enabled) ||
             !FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) return null
         return feedback.journal
+    }
+
+    // Only preceding words committed by Hex in this editor may become
+    // journal context. Surrounding text can verify continuity, never seed it.
+    private val authored = ArrayDeque<TypingJournal.Use>()
+    private fun rememberStyle(text: String, before: String, explicit: Boolean = false) {
+        val journal = journal(style = true)
+        val model = word?.decoder?.model
+        if (journal == null || model == null || !TypingJournal.safeWord(text) ||
+            model.neverSuggest.blocks(TypingJournal.normalize(text), false, -1) ||
+            before.lastOrNull()?.let { !it.isWhitespace() && it !in "({[“\"" } == true) {
+            authored.clear()
+            return
+        }
+        if (authored.lastOrNull()?.version != journal.styleVersion) authored.clear()
+        val prefix = authored.takeLast(3).map { it.word }
+        val tail = prefix.joinToString(" ")
+        val source = before.trimEnd(' ')
+        if (tail.isNotEmpty() && (!source.endsWith(tail, true) ||
+                source.dropLast(tail.length).lastOrNull()?.isLetter() == true)) authored.clear()
+        val use = TypingJournal.Use(authored.takeLast(3).map { it.word }, text,
+            if (explicit) 2 else 1, journal.styleVersion)
+        journal.learn(use)
+        if (authored.size == 4) authored.removeFirst()
+        authored.addLast(use)
+    }
+
+    private fun undoStyle(text: String) {
+        val last = authored.lastOrNull() ?: return
+        if (!last.word.equals(text, true)) return
+        authored.removeLast()
+        journal(style = true)?.learn(last, undo = true)
+    }
+
+    fun styleChanged() {
+        authored.clear()
+        word?.forgetHistory()
+        journal(style = true)?.warmStyle()
     }
 
     private fun forgetBoundary() {
@@ -304,6 +343,7 @@ internal class KeyboardEngine(
             return
         }
         recentVoice = null
+        authored.clear()
         tracker.finish()
         edited()
         // The previous field's word, composing region and all, is gone with it.
@@ -439,6 +479,9 @@ internal class KeyboardEngine(
     fun removingPersonalWord(entry: DictionaryEntry) {
         // Space after an undo must not immediately learn the deleted typo again.
         if (word?.token?.let(::removableWord) == entry) kept.drop()
+        journal(style = true)?.forget(entry.spelling)
+        authored.clear()
+        word?.forgetHistory()
     }
 
     fun englishPersonalWords() = models["en"]?.personal
@@ -613,6 +656,8 @@ internal class KeyboardEngine(
                 TypingWord(models.getOrPut(language) { loadDecoder(language).also(::loadPersonal) }, feedback.spatial)
                     .also {
                         it.standIn = standIn
+                        it.familiarWord = { text -> journal(style = true)?.familiar(text) == true }
+                        it.continuations = { text -> journal(style = true)?.choices(text).orEmpty() }
                         it.learnedFix = { typed -> journal()?.suggestion(typed) }
                         if (neural != null) it.contextScores = { text -> contextModel()?.lookup(text) }
                         it.suggestSwearWords = feedback.suggestSwearWords
@@ -625,6 +670,7 @@ internal class KeyboardEngine(
             } catch (_: java.io.IOException) { null } // The editor can still type if its assets cannot be read.
         } else null
         journal()?.warm()
+        journal(style = true)?.warmStyle()
         showPlane()
         showSuggestions(word)
     }
@@ -761,6 +807,9 @@ internal class KeyboardEngine(
                     val fixed = smartWord(better) + " " + repair.next
                     if (original in keptRepairs || feedback.blocked("en", original, fixed) ||
                         !before.endsWith("$original ") || !replace("$original ", "$fixed ")) return@post
+                    undoStyle(repair.next)
+                    undoStyle(repair.original)
+                    authored.clear()
                     undo = Undo("en", original, fixed)
                     val after = advanceBefore(before, original.length + 1, "$fixed ")
                     spaceAnchor = after
@@ -1023,6 +1072,9 @@ internal class KeyboardEngine(
             preview?.replacement ?: w.replacement() else null
         if (replace(visible, inserted)) {
             rememberVoice(committed)
+            if (w.decoder.personal?.shortcut(old) == null)
+                rememberStyle(committed, if (old.isEmpty()) b + (if (lead) " " else "") else w.before,
+                    explicit = old.isNotEmpty() && !sameSpelling(text, old))
             if (old.isNotEmpty()) {
                 if (declined != null) journal()?.record(old, declined, reject = true)
                 else journal()?.record(old, text)
@@ -1146,6 +1198,7 @@ internal class KeyboardEngine(
                         ?.takeUnless { feedback.blocked(lang, old, it) } ?: old
                     if (replace(live.replacement, "$final ")) {
                         rememberVoice(final)
+                        if (final.equals(old, true)) rememberStyle(final, w.before) else authored.clear()
                         resetTyping()
                         if (final != old) undo = Undo(lang, old, final, speed)
                         afterSpace(now, advanceBefore(b, old.length, "$final "))
@@ -1157,6 +1210,8 @@ internal class KeyboardEngine(
                 val fix = w.finish(' ', point, grid, ::smartWord) { orig, repl -> feedback.blocked(lang, orig, repl) }
                 if (fix != null && replace(fix.original, fix.replacement + " ")) {
                     rememberVoice(fix.replacement)
+                    if (' ' in fix.original) undoStyle(fix.original.substringBefore(' '))
+                    if (fix.replacement.equals(old, true)) rememberStyle(fix.replacement, w.before) else authored.clear()
                     cancelChip()
                     undo = Undo(lang, fix.original, fix.replacement, speed)
                     if (expectedCaret >= 0) recordExpectedCaret(expectedCaret + fix.replacement.length + 1 - fix.original.length)
@@ -1173,7 +1228,11 @@ internal class KeyboardEngine(
             it.token.isNotEmpty() && b == (it.before + it.token).takeLast(96) }?.token
         teachEnd(b); learnKept(b)
         val ok = commitToTarget(" ")
-        if (ok && !afterSwipe && w != null && w.token.isNotEmpty()) rememberVoice(w.token)
+        if (ok && !afterSwipe && w != null && w.token.isNotEmpty()) {
+            rememberVoice(w.token)
+            if (b == (w.before + w.token).takeLast(96))
+                rememberStyle(w.token, w.before, explicit = retyped != null && prior?.second != w.token)
+        }
         if (ok && prior != null && retyped != null) journal()?.record(prior.second, retyped)
         resetTyping()
         if (ok) afterSpace(now, advanceBefore(b, 0, " "), repair) else inputDone()
@@ -1264,6 +1323,8 @@ internal class KeyboardEngine(
                 val speed = w.speed
                 val fix = w.finish(value[0], commit = ::smartWord) { orig, repl -> feedback.blocked(lang, orig, repl) }
                 if (fix != null && replace(fix.original, fix.replacement + value)) {
+                    if (' ' in fix.original) undoStyle(fix.original.substringBefore(' '))
+                    authored.clear()
                     cancelChip()
                     val caretBase = if (expectedCaret >= 0) expectedCaret else selStart
                     teachEnd(text, fix)
@@ -1280,8 +1341,12 @@ internal class KeyboardEngine(
         // A mark, digit or Return ends the word as typed; a letter outside a word, or an emoji, is nothing to follow.
         if (value.length == 1 && !value[0].isLetter()) teachEnd(text) else adaptive?.forget()
         if (mark) learnKept(b)
+        val ending = w?.takeIf { mark && !afterSwipe && it.token.isNotEmpty() &&
+            text == (it.before + it.token).takeLast(96) }?.let { it.token to it.before }
         resetTyping()
         val ok = commitToTarget(value)
+        if (ok && ending != null) rememberStyle(ending.first, ending.second)
+        if (ok && (mark || value.length > 1)) authored.clear()
         showPredictions(if (w != null && ok) advanceBefore(text, 0, value) else null)
         inputDone()
     }
@@ -1337,6 +1402,9 @@ internal class KeyboardEngine(
             if (track) { w!!.pop(); if (expectedCaret >= 0) recordExpectedCaret(expectedCaret - 1) }
             if (!(if (cluster > 1) deleteBeforeTarget(cluster) else deleteBeforeTarget(1, codePoints = true))) {
                 target.sendKey(KeyEvent.KEYCODE_DEL)
+            } else if (!track) {
+                val previous = authored.lastOrNull()?.word
+                if (previous != null && (b.endsWith("$previous ") || b.endsWith(previous))) undoStyle(previous)
             }
             if (!track) resetTyping()
         }
@@ -1344,7 +1412,7 @@ internal class KeyboardEngine(
     }
     /** Text went in through the editor's own paste (the strip's Paste tool): the word in progress is not
      * what is before the cursor any more. */
-    fun pasted() { edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()) }
+    fun pasted() { authored.clear(); edited(); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList()) }
 
     fun enter() {
         emojiQuery?.let { it.enter(); return }
@@ -1361,6 +1429,11 @@ internal class KeyboardEngine(
             if (!keyEventEditor) teachEnd(b)
             b
         }
+        word?.let { w ->
+            if (swap == null && w.token.isNotEmpty() && b == (w.before + w.token).takeLast(96))
+                rememberStyle(w.token, w.before)
+        }
+        authored.clear()
         resetTyping(); clearSpaces(); showStrip(emptyList())
         val info = editor
         // Only a multi-line field takes "\n" as text; a one-line field without an action gets the Enter key (#2864).
@@ -1416,13 +1489,16 @@ internal class KeyboardEngine(
      * one stand alone, so its continuation is kept. The dictation before is judged now, before this one's text
      * reaches the field. */
     fun clearForDictation() {
+        authored.clear()
         tracker.settle(); scheduleDictationCheck()
         offerUndo(null); adaptive?.forget(); resetTyping(); clearSpaces(); showStrip(emptyList())
     }
 
     /** The editor or the keyboard went away: forget the word, never carry it to the next field. */
     fun leave() {
+        feedback.journal.flushStyle()
         recentVoice = null
+        authored.clear()
         forgetBoundary()
         neural?.clear()
         tracker.finish(); main?.removeCallbacks(checkDictation)
@@ -1504,6 +1580,7 @@ internal class KeyboardEngine(
         if (!endsWith(last.committed) || !replace(last.committed, last.original)) return false
         // A no-learning field still takes the undo; only the rejection is not remembered for next time.
         recentVoice?.forget(last.replacement)
+        undoStyle(last.replacement)
         if (learnsTyping) feedback.undo(last.language, last.original, last.replacement)
         if (' ' in last.original && feedback.neuralRepair && contextModel() != null) {
             if (keptRepairs.size < 64) keptRepairs.add(last.original)
@@ -1586,7 +1663,8 @@ internal class KeyboardEngine(
         // A separate reader keeps contact candidates out of ordinary swipes,
         // tap corrections, other fields and asynchronous previews of later gestures.
         val names = contactNames(b)
-        val reader = if (names.isEmpty()) w.decoder.swipe else SwipeReader(w.decoder, names)
+        val history = w.learned(b)
+        val reader = if (names.isEmpty() && history.isEmpty()) w.decoder.swipe else SwipeReader(w.decoder, names, history)
         reader.prepare(feedback.suggestSwearWords, previous)
         return SwipeContext(reader, previous, feedback.swipeStrength) { contextModel()?.lookup(b) }
     }
@@ -1618,6 +1696,7 @@ internal class KeyboardEngine(
         clearSpaces(); resetTyping()
         if (!commitToTarget(inserted)) return
         rememberVoice(text)
+        rememberStyle(text, b + if (space) " " else "")
         swiped = Swiped(text, alternatives); takenBack = null
         swipeAnchor = advanceBefore(b, 0, inserted)
         swipeAnchor?.let { contextModel()?.prefetch(it) }
@@ -1672,7 +1751,7 @@ internal class KeyboardEngine(
         val choices = readings.drop(1)
         val alternatives = if (scores == null) choices else {
             val contacts = contactNames(beforeText)
-            NeuralRanking.alternatives(scores, model, choices.filterNot { it.equals(readings.first(), ignoreCase = true) }) {
+            NeuralRanking.alternatives(scores, model, choices.filterNot { it.equals(readings.first(), ignoreCase = true) }, w.learned(beforeText)) {
                 phrase(it) != null || w.decoder.personal?.owns(it) == true || SwipeContacts.key(it) in contacts
             }
         }
@@ -1699,6 +1778,7 @@ internal class KeyboardEngine(
             if (!sameAnchor(back.second, b) || !commitToTarget(text)) { forgetSwipe(); return false }
             takenBack = null
             rememberVoice(text)
+            rememberStyle(text, b)
             swiped = Swiped(text, emptyList()); swipeAnchor = advanceBefore(b, 0, text)
             showStrip(emptyList()); inputDone(); return true
         }
@@ -1712,7 +1792,9 @@ internal class KeyboardEngine(
         if (!sameAnchor(swipeAnchor, b) || !replace(s.word, text)) { forgetSwipe(); return false }
         val alternatives = (listOf(s.word) + s.alternatives.filter { it != text }).take(3)
         recentVoice?.forget(s.word)
+        undoStyle(s.word)
         rememberVoice(text)
+        rememberStyle(text, b.dropLast(s.word.length), explicit = true)
         swiped = Swiped(text, alternatives); swipeAnchor = advanceBefore(b, s.word.length, text)
         showSwipeChoices(text, alternatives)
         return true
@@ -1730,6 +1812,7 @@ internal class KeyboardEngine(
         val left = advanceBefore(b, s.word.length, "")
         swiped = null
         recentVoice?.forget(s.word)
+        undoStyle(s.word)
         retries.tookBack(s.word, left)
         takenBack = s.word to left
         showStrip(listOf(Suggestion(s.word, Suggestion.Kind.Word)))

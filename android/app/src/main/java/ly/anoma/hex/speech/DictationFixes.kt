@@ -264,6 +264,12 @@ internal class DictationFixStore(context: Context) {
         editor.apply()
     }
 
+    fun forget(id: String) {
+        val retained = records.filterNot { it.id == id }
+        val disabled = (disabled() - id).joinToString("\n")
+        prefs.edit().putString(FIXES, DictationFixes.encode(retained)).putString(DISABLED, disabled).apply()
+    }
+
     fun clear() { prefs.edit().remove(FIXES).remove(DISABLED).apply() }
 
     private companion object {

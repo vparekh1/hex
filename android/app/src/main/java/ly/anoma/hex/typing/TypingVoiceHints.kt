@@ -7,9 +7,22 @@ import java.util.concurrent.Executor
 internal class TypingVoiceHints(private val enabled: () -> Boolean, private val learning: () -> Boolean) {
     @Volatile private var personal = emptyList<String>()
     @Volatile private var learned = emptyList<Pair<String, Int>>()
-    data class Sources(val dictionary: List<String>, val repeated: List<Pair<String, Int>>)
+    @Volatile private var phrases = emptyList<Pair<String, Int>>()
+    private var stillEnabled: () -> Boolean = { false }
+    data class Sources(val dictionary: List<String>, val repeated: List<Pair<String, Int>>,
+                       val phrases: List<Pair<String, Int>> = emptyList())
 
-    fun sources() = if (!enabled()) null else Sources(personal, if (learning()) learned else emptyList())
+    fun sources() = if (!enabled()) null else Sources(personal, if (learning()) learned else emptyList(),
+        if (stillEnabled()) phrases else emptyList())
+
+    // Only Parakeet uses the larger phrase budget. Revocation invalidates
+    // the detached snapshot even if a recording is already streaming.
+    fun loadPhrases(journal: TypingJournal) {
+        if (!enabled() || !journal.learnStyle) return
+        val version = journal.styleVersion
+        stillEnabled = { journal.learnStyle && journal.styleVersion == version }
+        journal.voicePhrases { if (enabled() && stillEnabled()) phrases = it }
+    }
 
     fun load(
         worker: Executor, journal: TypingJournal, dictionary: () -> PersonalWords?,

@@ -79,10 +79,30 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     private var pending: Finished? = null
     private var finished: Finished? = null
     var neuralWords: List<String> = emptyList()
+    var continuations: ((String) -> List<TypingJournal.Choice>)? = null
+    private var history = emptyList<TypingJournal.Choice>()
+    fun forgetHistory() { history = emptyList(); decision = null }
+    fun learned(before: String): List<TypingJournal.Choice> {
+        if (standIn || model.language != "en" || before.isBlank()) return emptyList()
+        val candidates = continuations?.invoke(before).orEmpty()
+        if (candidates.isEmpty()) return emptyList()
+        val previous = previousWord(before).lowercase()
+        val context = model.context(previous)
+        return candidates.filter {
+            val lower = it.word.lowercase()
+            val id = model.index(lower)
+            lower != previous && !model.neverSuggest.blocks(lower, suggestSwearWords, context) &&
+                (id < 0 || !model.neverSuggest.blocks(id, suggestSwearWords, context))
+        }
+    }
+    var familiarWord: ((String) -> Boolean)? = null
+    private fun keepSpelling() = history.any { it.confidence >= 0.5 && it.word.equals(token, true) } ||
+        (token.length >= 3 && model.index(token.lowercase()) < 0 && familiarWord?.invoke(token) == true)
+
     var learnedFix: ((String) -> String?)? = null
 
     fun liveReading(scores: TypingScores?): String? {
-        if (!spatial || literalOnly || standIn || model.language != "en" || protected() || blocked(token) ||
+        if (!spatial || literalOnly || standIn || model.language != "en" || protected() || blocked(token) || keepSpelling() ||
             decoder.personal?.owns(token) == true || decoder.personal?.shortcut(token) != null) return null
         val reading = LiveEnglish.read(model, token.lowercase(), taps, previous, suggestSwearWords, scores) ?: return null
         return matchCase(token, reading)
@@ -143,6 +163,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
      * `before` is still the text it left; an empty `before` keeps it for the next call. */
     fun reset(before: String = "") {
         neuralWords = emptyList()
+        history = learned(before)
         token = ""; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); personalized = false; decision = null; literalOnly = false
         physical = false; physicalFix = null
         lastScores = null; lastPersonal = null
@@ -182,7 +203,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         val upper = addsCapitals && (capitalize ?: startsSentence(text))
         val out = ArrayList<String>(3)
         val candidates = if (model.language == "en" && !startsSentence(text) && before.endsWith(' '))
-            neural + words else words
+            NeuralRanking.next(neural, words, learned(before)) else words
         for (w in candidates) {
             val shown = if (upper) w.replaceFirstChar { it.uppercase() } else if (addsCapitals) displayed(w) else w.lowercase()
             if (out.none { it.equals(shown, ignoreCase = true) }) out.add(shown)
@@ -302,6 +323,9 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             add(matchCase(token, elision))
         // Your own word, completed once two letters match, before the dictionary's: a word you added is
         // likelier what you mean than a reading's runner-up ("zor" offers "Zorbex" beside the fix "or").
+        if (token.length >= 2 && !protected()) {
+            for (choice in history) if (choice.word.startsWith(lower, true)) add(yours(choice.word))
+        }
         val personalCompletions = decoder.personal?.completions(lookup(token)).orEmpty()
         if (token.length >= 2) personalCompletions.firstOrNull()?.let { add(yours(it)) }
         val short = if (!standIn && token.length <= 3) model.completionsAfter(lower, previous, suggestSwearWords).map { shown(model.text(it)) } else emptyList()
@@ -324,7 +348,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
                 for (id in decision().alternatives) add(shown(model.text(id)))
             }
             if (!literalOnly) for (id in model.nearby(lower, suggestSwearWords, previous)) add(shown(model.text(id)))
-            val ranked = NeuralRanking.alternatives(scores, model, pool) {
+            val ranked = NeuralRanking.alternatives(scores, model, pool, history) {
                 it == fix || it == personalFix() || decoder.personal?.owns(it) == true || it == suggestOnly[lower]
             }
             if (ranked.isNotEmpty()) {
@@ -393,7 +417,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             lastPersonal = personal
         }
         return decision ?: guarded(decoder.decide(lookup(token.lowercase()), taps, previous, suggestSwearWords,
-            letterSpaces, shifted(), scores)).also { decision = it }
+            letterSpaces, shifted(), scores, history)).also { decision = it }
     }
     // The word's taps moved by one key, read on the drawn keys whether or not Adaptive touch reads [taps] on your own, made
     // only when the decoder asks; null while Whole word one key off is off or a tap's place on the keys isn't known.
@@ -411,7 +435,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         val replace = personal.replace
         if (!personalized || replace == null || adaptive?.guards == false) return personal
         val typed = lookup(token.lowercase())
-        val own = decoder.decide(typed, drawn, previous, suggestSwearWords, letterSpaces, shifted(), lastScores).replace
+        val own = decoder.decide(typed, drawn, previous, suggestSwearWords, letterSpaces, shifted(), lastScores, history).replace
         val kept = when {
             own == null -> null
             own.equals(replace, ignoreCase = true) -> replace
@@ -527,6 +551,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         // Your own word: never corrected into another, and spelled your way ("github" -> "GitHub").
         personal?.index(lookup(token))?.takeIf { it >= 0 }?.let { return yours(personal.text(it)).takeIf { s -> s != token } }
         if (literalOnly || blocked(token)) return null
+        if (keepSpelling()) return null
         val lower = lookup(token.lowercase(Locale.ROOT))
         val allCaps = token.length >= 2 && token.all { it.isUpperCase() }
         if (token.drop(1).any { it.isUpperCase() } && !allCaps) return null

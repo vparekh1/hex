@@ -13,8 +13,9 @@ import ly.anoma.hex.keyboard.KeyColor
 import ly.anoma.hex.keyboard.HoldSpace
 import ly.anoma.hex.speech.Spoken
 
-internal class TypingPreferences(private val prefs: SharedPreferences) {
-    constructor(context: Context) : this(context.getSharedPreferences("typing", Context.MODE_PRIVATE))
+internal class TypingPreferences(private val prefs: SharedPreferences, private val journalDir: java.io.File? = null) {
+    constructor(context: Context) : this(context.getSharedPreferences("typing", Context.MODE_PRIVATE),
+        java.io.File(context.noBackupFilesDir, "typing-journal"))
     var layout: Spoken?
         get() = Spoken.matching(prefs.getString("layout", null))
         set(value) { prefs.edit().putString("layout", value?.layoutCode).apply() }
@@ -462,7 +463,7 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(TEST_KEYBOARD_ON_HOME, false)
         set(value) { prefs.edit().putBoolean(TEST_KEYBOARD_ON_HOME, value).apply() }
 
-    val journal by lazy { TypingJournal.shared(prefs) }
+    val journal by lazy { TypingJournal.shared(prefs, journalDir) }
     val rejections = RejectedCorrections(prefs)
     fun blocked(language: String, original: String, replacement: String) =
         rejections.blocked(language, original, replacement)

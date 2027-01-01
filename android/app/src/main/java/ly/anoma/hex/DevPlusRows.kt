@@ -5,17 +5,12 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import ly.anoma.hex.typing.SwipeStrength
 import ly.anoma.hex.typing.TypingPreferences
 import ly.anoma.hex.keyboard.ClipboardHistory
 import ly.anoma.hex.keyboard.ScreenshotRules
 import androidx.compose.ui.platform.LocalContext
-import kotlinx.coroutines.CancellationException
-import java.util.concurrent.Executors
-import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import ly.anoma.hex.speech.*
-import ly.anoma.hex.typing.TypingBenchmark
 
 @Composable internal fun DevPlusRows(speech: SpeechPreferences, revision: Int, style: Style, clean: Boolean) {
     val app = LocalContext.current.applicationContext
@@ -97,33 +92,6 @@ import ly.anoma.hex.typing.TypingBenchmark
     }
 }
 
-@Composable internal fun TypingSpeedRow() {
-    val app = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var note by remember { mutableStateOf("Test fixed English samples and save the faster CPU path for short and long predictions.") }
-    val test: () -> Unit = {
-        busy = true
-        scope.launch {
-            try {
-                // Release the benchmark's thread-local native helpers when the test ends.
-                note = Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { worker ->
-                    withContext(worker) { TypingBenchmark.run(app) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
-                note = "Could not finish the speed test. Check the model installation and try again."
-            } finally {
-                busy = false
-            }
-        }
-    }
-    Entry("English typing speed", if (busy) "Timing the 38M model on this phone…" else note, "Test",
-        if (busy) null else test, noteLines = 6)
-}
-
 @Composable internal fun ContactNamesRow(typing: TypingPreferences, revision: Int, dictation: Boolean = false) {
     fun set(value: Boolean) {
         if (dictation) typing.voiceContacts = value else typing.swipeContacts = value
@@ -189,4 +157,67 @@ import ly.anoma.hex.typing.TypingBenchmark
             else arrayOf(ScreenshotRules.permission))
     }
     Rule()
+}
+
+@Composable internal fun EnglishTypingLabs(typing: TypingPreferences, revision: Int, insights: () -> Unit) {
+    val journal = typing.journal
+    val style = remember(revision) { journal.learnStyle }
+    val smart = remember(revision) { typing.smartContext }
+    val autocorrect = remember(revision) { typing.autocorrect }
+    val swipe = remember(revision) { typing.swipe }
+    val spatial = remember(revision) { typing.spatial }
+    Card {
+        Toggle("Learn my writing style",
+            "Start here for personal suggestions. Learn English words and short phrases you type or swipe. Encrypted on this phone. Turning this off erases them.",
+            style, noteLines = Int.MAX_VALUE) { journal.learnStyle = it }
+        Rule()
+        Toggle("Learn repeated corrections",
+            "Remember English spelling fixes in the typing journal. Turning this off erases correction pairs.",
+            journal.enabled, noteLines = Int.MAX_VALUE) { journal.enabled = it }
+        if (style || journal.enabled) {
+            Rule()
+            Entry("Typing insights", "Review and forget words, phrases and corrections.", action = insights)
+        }
+    }
+    Card {
+        if (!autocorrect) {
+            Entry("Autocorrect is off", "Turn on Autocorrect to use smart context and neural next words.",
+                "Enable", { typing.autocorrect = true }, noteLines = 3)
+        } else {
+            Toggle("Smart context autocorrect", "Use the 38M model for English tap and swipe alternatives. Turn on Neural next words below for suggestions after Space.",
+                smart, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
+            if (smart) {
+                Rule()
+                Toggle("Neural next words", "Use the same model for English predictions after Space and longer completions.",
+                    typing.neuralNext, noteLines = Int.MAX_VALUE) { typing.neuralNext = it }
+                if (swipe) {
+                    Rule()
+                    var choosing by remember { mutableStateOf(false) }
+                    val level = remember(revision) { typing.swipeStrength }
+                    Entry("English swipe context", level.detail, level.name,
+                        { choosing = !choosing }, titleLines = 2, noteLines = Int.MAX_VALUE)
+                    if (choosing) for (choice in SwipeStrength.entries) {
+                        Rule()
+                        Entry(choice.name, choice.detail, if (choice == level) "✓" else "", {
+                            typing.swipeStrength = choice
+                            choosing = false
+                        }, noteLines = Int.MAX_VALUE)
+                    }
+                    Rule()
+                    ContactNamesRow(typing, revision)
+                } else {
+                    Rule()
+                    Entry("Swipe typing is off", "Enable it to adjust swipe context and suggest contact names.", "Enable",
+                        { typing.swipe = true }, noteLines = 3)
+                }
+                Rule()
+                Toggle("Reconsider the previous word", "Use the following word to fix ambiguous taps or missing apostrophes. Backspace undoes the change.",
+                    typing.neuralRepair, noteLines = Int.MAX_VALUE) { typing.neuralRepair = it }
+                Rule()
+                Toggle("Live English autocorrect", if (spatial) "Show a likely correction before Space. Tap the original or press Backspace to restore it."
+                    else "Requires spatial autocorrect in Keyboard settings.", typing.liveWords, enabled = spatial,
+                    noteLines = Int.MAX_VALUE) { typing.liveWords = it }
+            }
+        }
+    }
 }

@@ -197,6 +197,7 @@ class HexKeyboard : InputMethodService() {
     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == ly.anoma.hex.typing.TypingJournal.STYLE) engine.styleChanged()
         if (key == "smartContext" || key == "autocorrect") neural?.clear()
         if (key == "swipeContacts" || key == "voiceContacts" || key == "typingVoiceHints" || key == "smartContext" || key == "autocorrect" || key == "swipe") refreshContacts()
         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
@@ -772,6 +773,7 @@ class HexKeyboard : InputMethodService() {
             val cached = engine.englishPersonalWords()
             val app = applicationContext
             val hints = TypingVoiceHints({ prefs.voiceHints }, { prefs.journal.enabled })
+            if (npu) hints.loadPhrases(prefs.journal)
             hints.load(words, prefs.journal, dictionary = {
                 // The collapsed voice bar may start without an English key plane.
                 cached ?: PersonalWords.read(app.contentResolver, TypingModel.sharedAsset(app.assets, "en"))

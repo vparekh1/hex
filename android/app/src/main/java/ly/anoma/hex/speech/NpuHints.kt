@@ -30,6 +30,7 @@ internal class NpuHintContext(
     private var draft = emptySet<String>()
     private var terms = emptyList<String>()
     private var previous = emptySet<String>()
+    private var ending = emptyList<String>()
     private var previousTerms = emptyList<String>()
 
     fun draft(text: String) {
@@ -44,6 +45,8 @@ internal class NpuHintContext(
         if (!field()) return
         val tail = text.takeLast(1000)
         previous = keys(tail)
+        ending = tail.trimEnd().trimEnd('.', ',', '?', '!').lowercase().replace('’', '\'')
+            .split(horizontalSpace).takeLast(3)
         previousTerms = fieldTerms(tail, 8)
     }
 
@@ -51,7 +54,8 @@ internal class NpuHintContext(
         val useField = field()
         return NpuHints.rank(options, if (typing()) recent else emptyList(),
             if (useField) terms + previousTerms else emptyList(),
-            if (useField) draft + previous else emptySet(), runCatching { contacts() }.getOrNull())
+            if (useField) draft + previous else emptySet(), runCatching { contacts() }.getOrNull(),
+            if (useField) ending else emptyList())
     }
 
     // Only group neighboring terms that passed the field's existing checks.
@@ -99,6 +103,7 @@ internal object NpuHints {
         field: List<String> = emptyList(),
         context: Set<String> = emptySet(),
         contacts: SwipeContacts? = null,
+        preceding: List<String> = emptyList(),
     ): List<String> {
         val candidates = linkedMapOf<String, Candidate>()
         val signals = HashMap<String, Int>()
@@ -128,11 +133,27 @@ internal object NpuHints {
             add(it.meant, 90 + minOf(50, it.count * 5))
         }
         personal?.repeated?.forEach { (word, count) -> add(word, 85 + minOf(50, count * 5)) }
+        personal?.phrases?.forEach { (phrase, count) -> add(phrase, 60 + minOf(45, count * 4)) }
         field.forEach { add(it, 72) }
         // Repeated typed words may themselves be useful. Single occurrences
         // only reorder terms from the other sources, including contact names.
         for ((word, count) in recent) if (count >= 2 && word.length >= 4) add(word, 35)
         contacts?.voiceTerms(signals.keys, LIMIT)?.forEach { add(it, if (' ' in it) 24 else 19) }
+        // Each streamed section starts a fresh TDT decoder. If speech ended
+        // partway through a known phrase, also offer just its remaining words.
+        if (preceding.isNotEmpty()) {
+            for ((key, candidate) in candidates.toList()) {
+                if (' ' !in key) continue
+                val parts = key.split(' ')
+                for (n in minOf(parts.size - 1, preceding.size) downTo 1) {
+                    if (parts.take(n) != preceding.takeLast(n)) continue
+                    if (n >= 2 || parts.first().length >= 3) {
+                        add(candidate.text.split(' ').drop(n).joinToString(" "), 125 + n * 20)
+                    }
+                    break
+                }
+            }
+        }
         return candidates.values.sortedByDescending { it.score }.take(LIMIT).map { it.text }
     }
 }

@@ -33,6 +33,127 @@ class DevPlusRejectionsTest {
     } as SharedPreferences
     private val store = RejectedCorrections(prefs, Executor { it.run() }) { secret }
 
+    private fun style(dir: java.io.File? = null) = TypingJournal(prefs, Executor { it.run() }, dir) { secret }
+
+    private fun TypingJournal.sample(phrase: String, weight: Int = 1): TypingJournal.Use {
+        val words = phrase.split(' ')
+        return TypingJournal.Use(words.dropLast(1), words.last(), weight, styleVersion).also { learn(it) }
+    }
+
+    @Test fun forgettingARepeatedSpellingAlsoWithdrawsItsVoiceHint() {
+        val j = style()
+        j.learnStyle = true
+        repeat(4) { j.sample("Cloudflare") }
+        assertTrue(j.familiar("cloudflare"))
+        val voice = TypingVoiceHints({ true }, { false })
+        voice.loadPhrases(j)
+        assertTrue(voice.sources()!!.phrases.any { it.first == "Cloudflare" })
+        j.forget("Cloudflare")
+        assertFalse(j.familiar("cloudflare"))
+        assertTrue(voice.sources()!!.phrases.isEmpty())
+    }
+
+    @Test fun styleIsIndependentEncryptedAndRemovableAcrossRestarts() {
+        val dir = java.nio.file.Files.createTempDirectory("usage").toFile()
+        try {
+            val j = style(dir)
+            j.sample("Jai Shri")
+            assertTrue(j.choices("Jai ").isEmpty())
+            j.learnStyle = true
+            assertFalse(j.enabled)
+            repeat(6) {
+                j.sample("Jai Shri")
+                j.sample("Jai Shri Krishna")
+                j.sample("Meet Asha")
+            }
+            j.flushStyle()
+            assertTrue(dir.listFiles()!!.isNotEmpty())
+            assertFalse(dir.listFiles()!!.any { String(it.readBytes()).contains("Krishna", true) })
+            assertFalse(data.toString().contains("Shri", true))
+            val restored = style(dir)
+            restored.warmStyle()
+            assertEquals("Shri", restored.choices("Jai ").single().word)
+            assertEquals("Krishna", restored.choices("typing Jai Shri ").single().word)
+            var containing = emptyList<TypingJournal.Usage>()
+            restored.review("shri", 0) { size, rows -> assertEquals(4, size); containing = rows }
+            restored.forget(containing.single { it.prefix.isEmpty() }.phrase)
+            assertTrue(restored.choices("Jai ").isEmpty())
+            assertTrue(restored.choices("Jai Shri ").isEmpty())
+            assertEquals("Asha", restored.choices("Meet ").single().word)
+            restored.learnStyle = false
+            assertTrue(dir.listFiles()!!.isEmpty())
+            restored.learnStyle = true
+            restored.warmStyle()
+            assertTrue(restored.choices("Meet ").isEmpty())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun personalPredictionsCanSupplyMissingTokensAndForgetUndos() {
+        val j = style()
+        j.learnStyle = true
+        val model = TypingModel.file(java.io.File("src/main/assets/typing/en.hextm"), "en")
+        val word = TypingWord(SpatialDecoder(model), true)
+        word.continuations = { j.choices(it) }
+        val before = word.predictions("Jai ", false, listOf("delhi"))
+        val use = j.sample("Jai Shri")
+        assertEquals(before, word.predictions("Jai ", false, listOf("delhi")))
+        j.sample("Jai Shri")
+        assertTrue("Shri" in word.predictions("Jai ", false, listOf("delhi")))
+        j.learn(use, undo = true)
+        assertEquals(before, word.predictions("Jai ", false, listOf("delhi")))
+        repeat(8) { j.sample("Jai Shri Krishna") }
+        assertEquals("Krishna", word.predictions("Jai Shri ", false, listOf("vid")).first())
+        assertEquals(3, word.predictions("Jai Shri ", false, listOf("vid")).size)
+        assertTrue(j.choices("Jai Shri ", Int.MAX_VALUE).isEmpty())
+        assertTrue(j.choices("hello ").isEmpty())
+        assertTrue(j.choices("hello@Jai ").isEmpty())
+        val direct = j.sample("please contact Cloudflare", 2)
+        assertTrue(j.choices("please contact ").isNotEmpty())
+        j.learn(direct, undo = true)
+        assertTrue(j.choices("please contact ").isEmpty())
+    }
+
+    @Test fun lateStyleWritesAndVoiceHintsCannotSurviveClear() {
+        val work = mutableListOf<Runnable>()
+        val j = TypingJournal(prefs, Executor { work.add(it) }) { secret }
+        fun drain() { while (work.isNotEmpty()) work.removeAt(0).run() }
+        j.learnStyle = true
+        repeat(3) { j.sample("Do not retain") }
+        j.resetStyle()
+        drain()
+        assertTrue(j.choices("Do not ").isEmpty())
+        repeat(4) { j.sample("Jai Shri Krishna") }
+        repeat(4) { j.sample("pin 123456") }
+        val voice = TypingVoiceHints({ true }, { false })
+        voice.loadPhrases(j)
+        drain()
+        val options = SpeechOptions(Style.Polished, DictationLanguage.English, true, false,
+            fastEnglish = true, npuEnglish = true, typingHints = voice)
+        assertTrue(NpuHints.forSection(options).any { it.equals("Jai Shri Krishna", true) })
+        assertFalse(NpuHints.forSection(options).any { it.contains("123456") })
+        assertTrue(options.decoderHints.isEmpty())
+        j.learnStyle = false
+        assertTrue(NpuHints.forSection(options).isEmpty())
+    }
+
+    @Test fun historyResolvesCloseTapsAndSwipesWithoutOverridingStrongGeometry() {
+        val j = style()
+        j.learnStyle = true
+        repeat(6) { j.sample("over there") }
+        val choices = j.choices("over ")
+        val model = TypingModel.file(java.io.File("src/main/assets/typing/en.hextm"), "en")
+        val reader = SwipeReader(SpatialDecoder(model), history = choices)
+        fun top(gap: Double) = reader.ranked(listOf(SwipeDecoder.Candidate("their", 1.0),
+            SwipeDecoder.Candidate("there", 1.0 + gap)), "over").first()
+        assertEquals("there", top(0.3))
+        assertEquals("their", top(5.0))
+        val readings = mutableListOf(SpatialDecoder.Reading("there", 2.1, 4))
+        NeuralRanking.familiarTaps(choices, "their", true, readings, 1.0)
+        assertEquals(2.1, readings.single().cost, 0.001)
+        NeuralRanking.familiarTaps(choices, "therr", false, readings, 1.0)
+        assertTrue(readings.single().cost < 2)
+    }
+
     @Test fun missedClipboardCallbacksCannotCrossAPrivateEditorOrImeRestart() {
         val typing = TypingPreferences(prefs)
         assertEquals(0L, typing.clipboardResume(false, 1L))

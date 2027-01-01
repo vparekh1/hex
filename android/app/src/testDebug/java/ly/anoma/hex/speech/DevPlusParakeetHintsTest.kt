@@ -122,6 +122,20 @@ class DevPlusParakeetHintsTest {
         assertEquals(64, copy.size)
     }
 
+    @Test fun carryPhraseEndAcrossStreamingBoundaryOnlyWithFieldConsent() {
+        var allowed = true
+        val context = NpuHintContext(field = { allowed })
+        val options = english.copy(npuContext = context, manualTerms = listOf("Jai Shri Krishna"))
+        assertFalse("Krishna" in NpuHints.forSection(options))
+        context.previousSection("They say jai shri.")
+        assertTrue("Krishna" in NpuHints.forSection(options))
+        allowed = false
+        assertFalse("Krishna" in NpuHints.forSection(options))
+        allowed = true
+        context.previousSection("I need something else.")
+        assertFalse("Krishna" in NpuHints.forSection(options))
+    }
+
     @Test fun noHintsForCpuTranslationOrMixedLanguages() {
         val options = english.copy(manualTerms = listOf("Cloudflare"))
         assertTrue(NpuHints.forSection(options.copy(npuEnglish = false)).isEmpty())

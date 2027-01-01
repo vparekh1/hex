@@ -117,10 +117,10 @@ class TypingLatencyTest {
 
     private val decoder by lazy { SpatialDecoder(TypingModel.file(File("src/main/assets/typing/en.hextm"), "en")) }
 
-    private inner class Typing {
+    private inner class Typing(val settings: TypingPreferences = TypingPreferences(Prefs())) {
         val field = Field()
         private var now = 0L
-        val engine = KeyboardEngine(field.target, TypingPreferences(Prefs()), { Spoken.English }, { "en" }, { decoder },
+        val engine = KeyboardEngine(field.target, settings, { Spoken.English }, { "en" }, { decoder },
             clock = { now.also { now += 200 } })
         init {
             engine.surface = Surface()
@@ -144,6 +144,46 @@ class TypingLatencyTest {
             engine.updateSelection(field.caret - 1, field.caret - 1, field.caret, field.caret)
         }
         fun whole(text: String) { for (c in text) if (c == ' ') space() else tap(c) }
+    }
+
+    @Test fun styleLearnsOnlyCommittedEnglishAndReversesSwipes() {
+        val settings = TypingPreferences(Prefs())
+        settings.autocorrect = false
+        val journal = settings.journal
+        journal.learnStyle = true
+        fun settle() {
+            val ready = java.util.concurrent.CountDownLatch(1)
+            journal.review("", 0) { _, _ -> ready.countDown() }
+            assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        }
+        val t = Typing(settings)
+        t.whole("jai shri krishna jai shri krishna ")
+        settle()
+        assertEquals("krishna", journal.choices("Jai Shri ").first().word)
+        repeat(2) {
+            t.engine.beginSwipe()
+            t.engine.endSwipe(listOf("first", "second"))
+            t.engine.beginSwipe()
+            t.engine.endSwipe(listOf("wrong", "right"))
+            t.engine.pickSuggestion("right")
+        }
+        settle()
+        assertEquals(listOf("right"), journal.choices("first ").map { it.word.lowercase() })
+        repeat(2) {
+            t.engine.type("pasted ")
+            t.engine.pasted()
+            t.whole("after ")
+        }
+        t.engine.startInput(EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        })
+        t.engine.configureTyping()
+        t.whole("private message private message ")
+        settle()
+        assertTrue(journal.choices("private ").isEmpty())
+        assertTrue(journal.choices("pasted ").isEmpty())
+        journal.learnStyle = false
     }
 
     /** Each key of [text] and how many times it read the field. */

@@ -13,6 +13,8 @@ import ly.anoma.hex.typing.TypingJournal
 import ly.anoma.hex.typing.TypingPreferences
 
 @Composable internal fun TypingInsightsPage(journal: TypingJournal, revision: Int) {
+    val style = remember(revision) { journal.learnStyle }
+    if (style) WritingInsights(journal, revision)
     val enabled = remember(revision) { journal.enabled }
     var rows by remember(enabled) { mutableStateOf<List<TypingJournal.PairCount>>(emptyList()) }
     var confirm by remember { mutableStateOf(false) }
@@ -21,14 +23,14 @@ import ly.anoma.hex.typing.TypingPreferences
         if (enabled) journal.load { rows = it }
     }
     if (!enabled) {
-        Label("Turn on Personalized typing journal in Labs › Keyboard to see the English fixes you make most often.",
+        if (!style) Label("Enable Learn my writing style or Learn repeated corrections in Labs › English typing.",
             muted = true, lines = Int.MAX_VALUE)
         return
     }
     val fixes = rows.filterNot { it.rejected }
     val rejected = rows.filter { it.rejected }
     Card {
-        Entry("Your English typing", "${fixes.sumOf { it.count }} fixes · ${rejected.sumOf { it.count }} rejections · ${fixes.count { journal.suggestion(it.from) != null }} repeated choices",
+        Entry("English corrections", "${fixes.sumOf { it.count }} fixes · ${rejected.sumOf { it.count }} rejections · ${fixes.count { journal.suggestion(it.from) != null }} repeated choices",
             value = "", noteLines = Int.MAX_VALUE)
     }
     Label("Hex remembers up to 200 spelling pairs encrypted on this phone. After two consistent fixes, Space can correct an unknown spelling. Known words get suggestions. To unblock a correction, open Rejected corrections.",
@@ -74,7 +76,7 @@ import ly.anoma.hex.typing.TypingPreferences
                 { journal.clear(); rows = emptyList(); confirm = false }, noteLines = 3, titleLines = 2)
             Rule()
             Entry("Cancel", value = "", action = { confirm = false })
-        } else Entry("Clear typing journal", action = { confirm = true })
+        } else Entry("Clear correction pairs", action = { confirm = true })
     }
 }
 
@@ -114,5 +116,58 @@ import ly.anoma.hex.typing.TypingPreferences
                 }
             })
         }
+    }
+}
+
+@Composable private fun WritingInsights(journal: TypingJournal, revision: Int) {
+    var query by remember { mutableStateOf("") }
+    var page by remember { mutableIntStateOf(0) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf(false) }
+    var total by remember { mutableIntStateOf(0) }
+    var words by remember { mutableStateOf<List<TypingJournal.Usage>>(emptyList()) }
+    LaunchedEffect(query, page, revision, refresh) {
+        if (query.isNotEmpty()) kotlinx.coroutines.delay(150)
+        val result = kotlinx.coroutines.CompletableDeferred<Pair<Int, List<TypingJournal.Usage>>>()
+        journal.review(query, page) { size, rows -> result.complete(size to rows) }
+        val (size, rows) = result.await()
+        total = size
+        words = rows
+        if (rows.isEmpty() && page > 0) page--
+    }
+    Card {
+        Entry("Writing style", "English words and phrases on this phone. Repeated use and recent corrections carry more weight.", noteLines = Int.MAX_VALUE)
+        Rule()
+        SpellingField("Find a word or phrase", query) { query = it; page = 0 }
+        Rule()
+        if (words.isEmpty()) Entry(if (query.isBlank()) "No words learned yet" else "No matches")
+        else {
+            Entry("${page * 20 + 1}–${page * 20 + words.size} of $total", "Forgetting a word also removes phrases containing it.", noteLines = Int.MAX_VALUE)
+            for (row in words) key(row) {
+                var showing by remember { mutableStateOf(false) }
+                Rule()
+                val days = (System.currentTimeMillis() / 86_400_000L - row.day).coerceAtLeast(0)
+                val whenUsed = when (days) { 0L -> "Today"; 1L -> "Yesterday"; else -> "$days days ago" }
+                Entry(row.phrase, "$whenUsed · Weight ${row.count}", if (showing) "Cancel" else "Review",
+                    { showing = !showing }, titleLines = Int.MAX_VALUE)
+                if (showing) Entry("Forget this and longer phrases", action = {
+                    journal.forget(row.phrase)
+                    refresh++
+                }, titleLines = 2)
+            }
+            if (page > 0) Entry("Previous", action = { page-- })
+            if ((page + 1) * 20 < total) Entry("Next", action = { page++ })
+        }
+        Rule()
+        if (confirm) {
+            Entry("Clear learned words and phrases?", "Your correction pairs and Android dictionary will stay.", "Clear", {
+                journal.resetStyle()
+                words = emptyList()
+                page = 0
+                confirm = false
+                refresh++
+            }, titleLines = 2, noteLines = 3)
+            Entry("Cancel", action = { confirm = false })
+        } else Entry("Clear writing style", action = { confirm = true })
     }
 }
