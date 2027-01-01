@@ -1,28 +1,33 @@
 {
-  "version": "0.2.4-dev-plus.22",
+  "version": "0.2.4-dev-plus.23",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "previous": "8d1a0a7264bab43e4ee87bfa1fb6e8fcaf5fb5ed",
-  "plus": "c10af6cefe922c64176079139289cf9be6baf3c0",
-  "previous_plus": "73b22262ca71eaa1c3d869905a39ba99f3f8d4fa",
-  "inputs": "d0a83bf58adaddef206c1c3653f79e2dab32776e9b19d3088e9c6ca2961b14b5",
-  "previous_inputs": "8e4be522943eae16de3c108786eaa9ae1238b1f8061199a8c7c31f5934e80e01",
-  "run_id": 53183166749,
-  "nightly_number": 33,
-  "run_number": 22,
-  "artifact_id": 18420855280,
-  "version_code": 27,
+  "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
+  "plus": "7d19dd025b3125dbb977c27f801c7dc91cdfed82",
+  "previous_plus": "c10af6cefe922c64176079139289cf9be6baf3c0",
+  "inputs": "bb28929dc218f8050d559b6666f1e9dfe4be8305ca9c601b1963b2b175c0e6cc",
+  "previous_inputs": "d0a83bf58adaddef206c1c3653f79e2dab32776e9b19d3088e9c6ca2961b14b5",
+  "run_id": 53191501362,
+  "nightly_number": 35,
+  "run_number": 23,
+  "artifact_id": 18423312839,
+  "version_code": 28,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53183166749/artifacts/18420855280",
-  "sha256": "e990e409ad2ab326b9a885c05a19980696aac4867822b533b1b8fc9657c2a567",
-  "created_at": "2027-01-01T19:13:45Z",
-  "expires_at": "2027-01-15T19:13:41Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53191501362/artifacts/18423312839",
+  "sha256": "630e83eb499183836ccee66e7b2488e479a9a0515a31e2df40a479248cb366e6",
+  "created_at": "2027-01-01T20:26:12Z",
+  "expires_at": "2027-01-15T20:26:10Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "c10af6cefe922c64176079139289cf9be6baf3c0",
-      "title": "Personalize English predictions and Parakeet with the existing journal and simplify Dev Plus Labs"
+      "commit": "7d19dd025b3125dbb977c27f801c7dc91cdfed82",
+      "title": "Keep Parakeet encoding on Hexagon and decode on CPU to avoid QNN decoder compilation failure"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "a3d133c9b494a22ae091bed0cffe28f27c5ff02f",
+      "title": "Check Parakeet CPU decoder settings against the pinned Qualcomm graphs and speech clip"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-27-18420855280/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-28-18423312839/Hex-Dev-Plus.apk"
 }
