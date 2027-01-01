@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.11",
+  "version": "0.2.4-dev-plus.12",
   "source": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
   "previous": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
-  "plus": "61a68281000fc4d51f11a5e76861167d4ceb54ca",
-  "previous_plus": "407bc80fbc682744e45879d640ef51d2421dda90",
-  "inputs": "3b395b6fe7cf2f1d4ab8bdcae67b87e2106ee74905544ae2326fc4850b6abe42",
-  "previous_inputs": "2d6b225ceb9e68e6402a9e7b2c1ec50a58a2c35bb6595bbd90d4e6a9ea9a2b7a",
-  "run_id": 53090525854,
-  "nightly_number": 13,
-  "run_number": 11,
-  "artifact_id": 18383455778,
-  "version_code": 16,
+  "plus": "b796f34396d812289434bc93aee8bba0cec2b6f0",
+  "previous_plus": "61a68281000fc4d51f11a5e76861167d4ceb54ca",
+  "inputs": "543ad9e0b3d828e789545508343dd8785c7ab79c5f6107e31eb1dc6f0c84582e",
+  "previous_inputs": "3b395b6fe7cf2f1d4ab8bdcae67b87e2106ee74905544ae2326fc4850b6abe42",
+  "run_id": 53093847412,
+  "nightly_number": 14,
+  "run_number": 12,
+  "artifact_id": 18382924379,
+  "version_code": 17,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53090525854/artifacts/18383455778",
-  "sha256": "62780b631c69fbc917180294189139cca8aceaebfc514b9cef17b134b9bd00c9",
-  "created_at": "2027-01-01T05:10:54Z",
-  "expires_at": "2027-01-15T05:10:50Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53093847412/artifacts/18382924379",
+  "sha256": "170189b0259e3813cb6dbc4f5640568374334b478076490dab4430ec86a38eee",
+  "created_at": "2027-01-01T05:40:00Z",
+  "expires_at": "2027-01-15T05:39:57Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "61a68281000fc4d51f11a5e76861167d4ceb54ca",
-      "title": "Route Q4_K vector products through Vulkan matmul on Adreno 840"
+      "commit": "b796f34396d812289434bc93aee8bba0cec2b6f0",
+      "title": "Compare CPU and Vulkan on identical streaming Rambler samples in Dev Plus"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-16-18383455778/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-17-18382924379/Hex-Dev-Plus.apk"
 }
