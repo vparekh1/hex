@@ -52,7 +52,9 @@ In **Settings → Labs → Keyboard**, turn on **Clipboard history**, then **Cli
 
 Hex needs a readable Android image clip. A copied link stays a link. Hex skips copies flagged sensitive, password and no-learning fields, files over 12 MiB, and images over 64 megapixels. Images stay in private storage excluded from backup. An explicit tap grants the receiving app access to one image. No gallery permission is needed to paste a copied picture.
 
-**Suggest screenshots** is separate. Allow full photo access for Android to make newly captured screenshots available. With a compatible editor open, Hex checks recent MediaStore entries in standard screenshot locations. Only captures after opt-in and less than two minutes old qualify. Taking a screenshot does not add it to Hex history. The original stays in your gallery when the suggestion expires. Selected-photo access alone cannot automatically include new screenshots.
+**Suggest screenshots** offers a new screenshot for two minutes in the idle strip of a compatible editor. For later pasting, enable **Save screenshots to Clipboard** under **Labs → Keyboard** after enabling **Clipboard history** and **Clipboard images**. These two screenshot settings work independently and are off by default. Both need full photo access to find new screenshots in the standard Android and ColorOS screenshot folders.
+
+Hex saves a private copy of each new screenshot, even while the keyboard is hidden. If Android stops the keyboard service, Hex checks for missed captures when it restarts. Only screenshots taken after opt-in within the last hour qualify. The same history limits, file size limits and pin controls apply. Hex skips password and no-learning fields. Images saved automatically are kept out of the system clipboard. Deleting a gallery image leaves the saved copy intact, and deleting the copy leaves the original in your gallery. Disabling automatic saving stops future imports. Disable **Clipboard images** to delete all stored images and pins.
 
 ## Choose a cleanup mode
 

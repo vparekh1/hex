@@ -146,7 +146,7 @@ import ly.anoma.hex.typing.TypingBenchmark
 @Composable internal fun ClipboardImageRows(typing: TypingPreferences, revision: Int, history: Boolean) {
     val app = LocalContext.current.applicationContext
     val images = remember(revision) { typing.clipboardImagesSince > 0 }
-    val screenshots = remember(revision) { typing.screenshotsSince > 0 }
+
     if (history) {
         Toggle("Clipboard images", "Show copied pictures in the strip for 2 minutes and keep them in Clipboard for an hour unless pinned. Skips sensitive copies. Turning this off deletes saved pictures.",
             images, noteLines = Int.MAX_VALUE) { on ->
@@ -155,19 +155,31 @@ import ly.anoma.hex.typing.TypingBenchmark
         }
         Rule()
     }
+    ScreenshotToggle("Suggest screenshots",
+        "Offer new screenshots for 2 minutes in compatible apps. Saving them to Clipboard is a separate choice.",
+        remember(revision) { typing.screenshotsSince > 0 }) { typing.screenshotsSince = it }
+    if (history && images) {
+        ScreenshotToggle("Save screenshots to Clipboard",
+            "Save new screenshots privately on this phone for an hour unless pinned, even if you delete the original. Turning this off stops new saves. Clear saved items in Clipboard.",
+            remember(revision) { typing.screenshotHistorySince > 0 }) { typing.screenshotHistorySince = it }
+    }
+}
+
+@Composable private fun ScreenshotToggle(title: String, detail: String, enabled: Boolean, setSince: (Long) -> Unit) {
+    val app = LocalContext.current.applicationContext
     var denied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val granted = ScreenshotRules.allowed(app)
-        typing.screenshotsSince = if (granted) System.currentTimeMillis() else 0L
+        setSince(if (granted) System.currentTimeMillis() else 0L)
         denied = !granted
     }
     val allowed = ScreenshotRules.allowed(app)
-    Toggle("Suggest screenshots", if (denied || (screenshots && !allowed))
-        "Allow all photos in Android app permissions for new screenshots to appear. You can still paste copied images without photo access."
-        else "Offer screenshots taken in the last 2 minutes in compatible apps. Requires access to all photos to find new screenshots. Hex checks recent screenshots on this phone and keeps them out of history.",
-        screenshots && allowed, noteLines = Int.MAX_VALUE) { on ->
+    Toggle(title, if (denied || (enabled && !allowed))
+        "Allow all photos in Android app permissions to find new screenshots. Copied pictures work without photo access."
+        else "$detail Requires access to all photos to find new screenshots.",
+        enabled, noteLines = Int.MAX_VALUE) { on ->
         denied = false
-        if (!on || allowed) typing.screenshotsSince = if (on) System.currentTimeMillis() else 0L
+        if (!on || allowed) setSince(if (on) System.currentTimeMillis() else 0L)
         else permission.launch(if (android.os.Build.VERSION.SDK_INT >= 34)
             arrayOf(ScreenshotRules.permission, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
             else arrayOf(ScreenshotRules.permission))

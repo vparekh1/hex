@@ -21,6 +21,8 @@ import androidx.core.content.FileProvider
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
+import java.security.DigestOutputStream
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -29,7 +31,8 @@ internal class ClipboardImageProvider : FileProvider()
 
 /** A private clipboard file or an ephemeral MediaStore ID. Never use a clipboard URI as a path. */
 @ConsistentCopyVisibility
-internal data class ClipImage private constructor(val mime: String, val file: String?, val screenshotId: Long?) {
+internal data class ClipImage private constructor(val mime: String, val file: String?, val screenshotId: Long?,
+                                                   val digest: String? = null) {
     val screenshot get() = screenshotId != null
 
     fun uri(context: Context): Uri = if (screenshotId != null) {
@@ -43,14 +46,14 @@ internal data class ClipImage private constructor(val mime: String, val file: St
         private val extensions = mapOf("image/jpeg" to "jpg", "image/png" to "png", "image/webp" to "webp",
             "image/gif" to "gif", "image/heic" to "heic", "image/heif" to "heif", "image/avif" to "avif")
         private val validName = Regex("[a-f0-9]{32}[.][a-z]{3,4}")
-        fun stored(name: String): ClipImage? {
+        fun stored(name: String, digest: String? = null): ClipImage? {
             if (!name.matches(validName)) return null
             val mime = extensions.entries.firstOrNull { it.value == name.substringAfterLast('.') }?.key ?: return null
-            return ClipImage(mime, name, null)
+            return ClipImage(mime, name, null, digest)
         }
-        fun create(mime: String): ClipImage? {
+        fun create(mime: String, digest: String? = null): ClipImage? {
             val extension = extensions[mime] ?: return null
-            return ClipImage(mime, UUID.randomUUID().toString().replace("-", "") + "." + extension, null)
+            return ClipImage(mime, UUID.randomUUID().toString().replace("-", "") + "." + extension, null, digest)
         }
         fun screenshot(id: Long, mime: String) =
             if (id > 0 && mime in extensions) ClipImage(mime, null, id) else null
@@ -83,16 +86,29 @@ internal object ClipboardImages {
         if (uri.scheme != "content" || uri.authority.isNullOrBlank() ||
             context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) !=
             PackageManager.PERMISSION_GRANTED) return null
+        return store(context, uri)
+    }
+
+    // Only the MediaStore ID from a matching screenshot row is accepted here. An arbitrary clipboard URI
+    // always goes through save() and needs its own explicit grant, even with full photo access.
+    fun saveScreenshot(context: Context, image: ClipImage): ClipImage? {
+        if (!image.screenshot || !ScreenshotRules.allowed(context)) return null
+        return store(context, image.uri(context))
+    }
+
+    private fun store(context: Context, uri: Uri): ClipImage? {
         val dir = directory(context)
         dir.mkdirs()
         val temp = File.createTempFile("pending", ".tmp", dir)
         try {
+            val hash = MessageDigest.getInstance("SHA-256")
             val copied = context.contentResolver.openInputStream(uri)?.use { input ->
-                temp.outputStream().use { copyLimited(input, it) }
+                DigestOutputStream(temp.outputStream(), hash).use { copyLimited(input, it) }
             }
             if (copied != true) return null
             val bounds = bounds(temp) ?: return null
-            val image = ClipImage.create(bounds.outMimeType ?: return null) ?: return null
+            val digest = android.util.Base64.encodeToString(hash.digest(), android.util.Base64.NO_WRAP)
+            val image = ClipImage.create(bounds.outMimeType ?: return null, digest) ?: return null
             if (decode(temp, bounds) == null) return null
             return image.takeIf { temp.renameTo(File(dir, checkNotNull(it.file))) }
         } finally {

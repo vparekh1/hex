@@ -227,13 +227,36 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(CLIPBOARD_HISTORY, false)
         set(value) {
             val edit = prefs.edit().putBoolean(CLIPBOARD_HISTORY, value)
-            if (!value) edit.remove(CLIPBOARD_IMAGES)
+            if (!value) edit.remove(CLIPBOARD_IMAGES).remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME)
             edit.apply()
         }
     // Record the opt-in time so enabling these labs never imports an existing image.
     var clipboardImagesSince: Long
         get() = prefs.getLong(CLIPBOARD_IMAGES, 0)
-        set(value) { prefs.edit().putLong(CLIPBOARD_IMAGES, value).apply() }
+        set(value) {
+            val edit = prefs.edit().putLong(CLIPBOARD_IMAGES, value)
+            if (value <= 0) edit.remove(SCREENSHOT_HISTORY).remove(SCREENSHOT_RESUME)
+            edit.apply()
+        }
+    var screenshotHistorySince: Long
+        get() = if (clipboardHistory && clipboardImagesSince > 0) prefs.getLong(SCREENSHOT_HISTORY, 0) else 0
+        set(value) { prefs.edit().putLong(SCREENSHOT_HISTORY, value).remove(SCREENSHOT_RESUME).apply() }
+
+    /** Remember the privacy boundary across IME restarts. A service killed in a private field must
+     * skip the whole gap, including captures which have only just become visible in MediaStore. */
+    fun screenshotStart(restricted: Boolean, now: Long): Long {
+        val since = screenshotHistorySince
+        if (since <= 0) return 0
+        val resume = prefs.getLong(SCREENSHOT_RESUME, 0)
+        if (restricted) {
+            if (resume != Long.MAX_VALUE) prefs.edit().putLong(SCREENSHOT_RESUME, Long.MAX_VALUE).apply()
+            return 0
+        }
+        if (resume != Long.MAX_VALUE) return maxOf(since, resume)
+        prefs.edit().putLong(SCREENSHOT_RESUME, now).apply()
+        return maxOf(since, now)
+    }
+
     var screenshotsSince: Long
         get() = prefs.getLong(SCREENSHOTS, 0)
         set(value) { prefs.edit().putLong(SCREENSHOTS, value).apply() }
@@ -452,6 +475,8 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         const val IMPORTED_WORDS_COUNT = "importedWordsCount"
         const val PASSWORD_MANAGER_SUGGESTIONS = "passwordManagerSuggestions"
         const val CLIPBOARD_IMAGES = "clipboardImagesSince"
+        private const val SCREENSHOT_RESUME = "screenshotResume"
+        const val SCREENSHOT_HISTORY = "screenshotHistorySince"
         const val SCREENSHOTS = "screenshotsSince"
         const val CLIPBOARD_HISTORY = "clipboardHistory"
         const val OFFER_COPIED = "offerCopied"

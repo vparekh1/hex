@@ -219,7 +219,8 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.HEX_KEY_LEFT) view?.hexKeySideChanged()
         if (key == TypingPreferences.USE_IMPORTED_WORDS || key == TypingPreferences.IMPORTED_WORDS) engine.personalWordsChanged()
         if (key == TypingPreferences.CLIPBOARD_HISTORY) clipKeeper.sync()
-        if (key == TypingPreferences.SCREENSHOTS || key == TypingPreferences.CLIPBOARD_IMAGES) {
+        if (key == TypingPreferences.SCREENSHOTS || key == TypingPreferences.SCREENSHOT_HISTORY ||
+            key == TypingPreferences.CLIPBOARD_IMAGES || key == TypingPreferences.CLIPBOARD_HISTORY) {
             watchScreenshots()
             view?.clipboardChanged()
         }
@@ -250,14 +251,17 @@ class HexKeyboard : InputMethodService() {
     internal val imageField get() = BuildConfig.DEBUG && !engine.secure && engine.learnsTyping
     private fun watchScreenshots() {
         if (!BuildConfig.DEBUG) return
-        val since = feedback.screenshotsSince
-        if (since <= 0 || !viewing || bar != null || !imageField ||
-            currentInputEditorInfo?.contentMimeTypes?.any { it.startsWith("image/") || it == "*/*" } != true) {
+        val restricted = inField && !imageField
+        val save = feedback.screenshotStart(restricted, System.currentTimeMillis())
+        val suggest = if (!restricted && viewing && bar == null && feedback.screenshotsSince > 0 &&
+            currentInputEditorInfo?.contentMimeTypes?.any { it.startsWith("image/") || it == "*/*" } == true)
+            maxOf(feedback.screenshotsSince, privateUntil) else 0L
+        if (save == 0L && suggest == 0L) {
             screenshots?.watch(0)
             return
         }
         if (screenshots == null) screenshots = ScreenshotSuggestions(this) { view?.toolsChanged() }
-        screenshots?.watch(maxOf(since, privateUntil))
+        screenshots?.watch(suggest, if (save > 0) maxOf(save, privateUntil) else 0L)
     }
 
     internal fun recentCopy(busy: Boolean): ClipboardItem? {
@@ -371,6 +375,7 @@ class HexKeyboard : InputMethodService() {
         clipKeeper.sync()
         ClipboardHistory.changed = { expiry.post(expire) }
         expireClips()
+        watchScreenshots()
     }
     override fun onEvaluateFullscreenMode() = false
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -518,6 +523,7 @@ class HexKeyboard : InputMethodService() {
         if (BuildConfig.DEBUG && inField && !imageField) privateUntil = System.currentTimeMillis()
         engine.startInput(attribute, keepState = sameEditor)
         inField = true
+        watchScreenshots()
     }
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
@@ -1014,7 +1020,7 @@ class HexKeyboard : InputMethodService() {
     override fun onFinishInput() {
         field.finished(); fieldPackage = null; fieldId = 0
         if (BuildConfig.DEBUG && inField && !imageField) privateUntil = System.currentTimeMillis()
-        leaveEditor(fieldGone = true); inField = false; super.onFinishInput()
+        leaveEditor(fieldGone = true); inField = false; watchScreenshots(); super.onFinishInput()
     }
     // The keyboard dismissed: the next showing has its keys again (Labs › Keyboard › Voice bar from the Hex menu), or
     // the bar with Labs › Keyboard › Open as the voice bar on.

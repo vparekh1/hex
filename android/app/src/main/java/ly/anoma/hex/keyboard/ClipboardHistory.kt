@@ -12,9 +12,9 @@ import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Text and images share one ordered history. Screenshot suggestions are never persisted. */
+/** Text and images share one ordered history. Saved screenshots use private files, never gallery URIs. */
 internal data class ClipboardItem(val text: String, val copiedAt: Long, val pinned: Boolean = false,
-                                  val image: ClipImage? = null) {
+                                  val image: ClipImage? = null, val captured: Boolean = false) {
     fun sameAs(other: ClipboardItem) = text == other.text && image == other.image
 }
 
@@ -49,6 +49,20 @@ internal object ClipboardRules {
     fun add(items: List<ClipboardItem>, text: String, at: Long): List<ClipboardItem> {
         val pinned = items.any { it.text == text && it.pinned }
         return ordered(listOf(ClipboardItem(text, at, pinned)) + items.filter { it.text != text })
+    }
+
+    /** Some phones copy screenshots to the system clipboard too. Keep one file and preserve any pin.
+     * An explicit copy still gets the normal two-minute copied-image offer. */
+    fun addImage(items: List<ClipboardItem>, incoming: ClipboardItem): List<ClipboardItem> {
+        val digest = incoming.image?.digest
+        val match = if (digest == null) null else items.firstOrNull { it.image?.digest == digest }
+        if (match == null) return ordered(items + incoming)
+        val merged = when {
+            incoming.copiedAt < match.copiedAt -> match
+            incoming.copiedAt == match.copiedAt -> match.copy(captured = match.captured && incoming.captured)
+            else -> match.copy(copiedAt = incoming.copiedAt, captured = incoming.captured)
+        }
+        return ordered(items.map { if (it == match) merged else it })
     }
 
     /** What is still kept at [now]: pinned first, then the newest. An unpinned text an hour old goes, and so does one
@@ -161,12 +175,13 @@ internal class ClipboardPersistence<T>(
  * excluded from both cloud and device backups. Only an explicit paste shares a URI. */
 internal object ClipboardHistory {
     private const val FILE = "clipboard-history.json"
-    private data class Snapshot(val seen: Long, val items: List<ClipboardItem>)
+    private data class Snapshot(val seen: Long, val items: List<ClipboardItem>, val cursor: ScreenshotCursor)
 
     private var loaded: List<ClipboardItem>? = null
     /** The newest copy already looked at: reopening the keyboard never brings back a deleted text, and turning the lab
      * on keeps only what is copied after. */
     private var seen = 0L
+    private var cursor = ScreenshotCursor()
     private var generation = 0L
     private var pending = 0
 
@@ -191,9 +206,45 @@ internal object ClipboardHistory {
             synchronized(this) {
                 pending--
                 if (image != null) {
-                    if (generation == token) update(app, items(app) + ClipboardItem("", at, image = image))
+                    if (generation == token) update(app, ClipboardRules.addImage(items(app), ClipboardItem("", at, image = image)))
                     if (loaded.orEmpty().none { it.image == image }) sweep(app)
                 }
+            }
+        }
+    }
+
+    /** The scan may have started before a clear. Check the durable cursor and the opt-in again on the
+     * file queue before opening each URI. The cursor and the saved entries share one atomic snapshot. */
+    @Synchronized fun saveScreenshots(context: Context, candidates: List<ClipboardItem>, enabled: () -> Boolean) {
+        if (candidates.isEmpty()) return
+        val app = context.applicationContext
+        val token = generation
+        items(app)
+        val batch = cursor.select(candidates)
+        if (batch.isEmpty()) return
+        ClipboardImages.files.execute {
+            fun active() = synchronized(this) { generation == token } && enabled() && ScreenshotRules.allowed(app)
+            if (!active()) return@execute
+            val fresh = synchronized(this) { cursor.select(batch) }
+            if (fresh.isEmpty()) return@execute
+            val saved = mutableListOf<ClipboardItem>()
+            var newest: ScreenshotCursor? = null
+            for (item in fresh) {
+                if (!active()) break
+                val image = runCatching { ClipboardImages.saveScreenshot(app, checkNotNull(item.image)) }.getOrNull()
+                    ?: continue
+                // An unfinished or unreadable newest capture can be retried on the next notification.
+                if (newest == null) newest = ScreenshotCursor.after(item)
+                saved.add(ClipboardItem("", item.copiedAt, image = image, captured = true))
+            }
+            val next = newest ?: return@execute
+            synchronized(this) {
+                if (active()) {
+                    cursor = next
+                    val merged = saved.asReversed().fold(items(app), ClipboardRules::addImage)
+                    update(app, merged)
+                }
+                if (saved.any { entry -> loaded.orEmpty().none { it.image == entry.image } }) sweep(app)
             }
         }
     }
@@ -275,7 +326,8 @@ internal object ClipboardHistory {
     /** The copy the strip may offer now ([JustCopied.fresh]). */
     @Synchronized fun fresh(context: Context, history: Boolean, screenshot: ClipboardItem?,
                             now: Long = System.currentTimeMillis()): ClipboardItem? {
-        val items = if (history) items(context, now) else emptyList()
+        // Captures have their own opt-in for the suggestion strip, independent of storing a copy.
+        val items = if (history) items(context, now).filterNot { it.captured } else emptyList()
         return JustCopied.fresh(if (screenshot == null) items else items + screenshot, now, offered)
     }
     /** The copy made at [copiedAt] was tapped, dismissed or typed past: it is never offered again. */
@@ -283,25 +335,37 @@ internal object ClipboardHistory {
 
     @Synchronized fun pin(context: Context, item: ClipboardItem, on: Boolean) =
         update(context, ClipboardRules.pin(items(context), item, on))
-    @Synchronized fun delete(context: Context, item: ClipboardItem) = update(context, ClipboardRules.delete(items(context), item))
+    @Synchronized fun delete(context: Context, item: ClipboardItem) {
+        if (item.captured) offered(item.copiedAt)
+        update(context, ClipboardRules.delete(items(context), item))
+    }
+
+    private fun clearPendingImages() {
+        generation++
+        cursor = ScreenshotCursor(System.currentTimeMillis(), Long.MAX_VALUE)
+        offered(cursor.at)
+    }
     @Synchronized fun clearUnpinned(context: Context, includeImages: Boolean) {
-        if (includeImages) generation++
+        if (includeImages) clearPendingImages()
         val items = items(context)
         update(context, if (includeImages) ClipboardRules.clear(items) else items.filter { it.pinned || it.image != null })
     }
     @Synchronized fun removeImages(context: Context) {
         generation++
-        update(context, items(context).filter { it.image == null })
+        val keep = items(context).filter { it.image == null }
+        cursor = ScreenshotCursor()
+        update(context, keep)
         sweep(context)
     }
     /** Delete all on the Clipboard page: every text goes, pinned ones too, and the lab stays on. */
     @Synchronized fun clearAll(context: Context, includeImages: Boolean) {
-        if (includeImages) generation++
+        if (includeImages) clearPendingImages()
         update(context, if (includeImages) emptyList() else items(context).filter { it.image != null })
     }
     /** The lab turned off: every text goes, from memory and from the phone. */
     @Synchronized fun deleteAll(context: Context) {
         generation++
+        cursor = ScreenshotCursor()
         loaded = emptyList(); seen = 0L; offered = 0L
         persistence.delete(targetFile(context))
         sweep(context)
@@ -319,6 +383,7 @@ internal object ClipboardHistory {
     private fun read(context: Context): List<ClipboardItem> = runCatching {
         val json = JSONObject(String(file(context).readFully()))
         seen = json.optLong("seen")
+        cursor = ScreenshotCursor(json.optLong("shotAt"), json.optLong("shotId"))
         val list = json.getJSONArray("items")
         (0 until list.length()).mapNotNull { index ->
             val entry = list.getJSONObject(index)
@@ -327,22 +392,26 @@ internal object ClipboardHistory {
             if (!entry.has("image")) ClipboardItem(entry.getString("text"), at, pinned)
             else {
                 val name = entry.getString("image")
-                val image = ClipImage.stored(name) ?: return@mapNotNull null
+                val image = ClipImage.stored(name, entry.optString("digest").ifBlank { null }) ?: return@mapNotNull null
                 if (!File(ClipboardImages.directory(context), name).isFile) return@mapNotNull null
-                ClipboardItem("", at, pinned, image)
+                ClipboardItem("", at, pinned, image, captured = entry.optBoolean("captured"))
             }
         }
     }.getOrDefault(emptyList())
 
     private fun write(context: Context) {
-        persistence.save(targetFile(context), Snapshot(seen, loaded.orEmpty().toList()))
+        persistence.save(targetFile(context), Snapshot(seen, loaded.orEmpty().toList(), cursor))
     }
 
     private fun writeSnapshot(target: File, snapshot: Snapshot) {
-        val json = JSONObject().put("seen", snapshot.seen).put("items", JSONArray().apply {
+        val json = JSONObject().put("seen", snapshot.seen)
+            .put("shotAt", snapshot.cursor.at).put("shotId", snapshot.cursor.id)
+        json.put("items", JSONArray().apply {
             snapshot.items.forEach {
                 val entry = JSONObject().put("at", it.copiedAt).put("pinned", it.pinned)
                 if (it.image == null) entry.put("text", it.text) else entry.put("image", checkNotNull(it.image.file))
+                if (it.captured) entry.put("captured", true)
+                it.image?.digest?.let { digest -> entry.put("digest", digest) }
                 put(entry)
             }
         })
