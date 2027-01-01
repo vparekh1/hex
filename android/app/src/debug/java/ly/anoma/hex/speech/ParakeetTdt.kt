@@ -100,7 +100,8 @@ internal class ParakeetTdt(
         check(output[0].isFinite()) { "Nonfinite $name (${output.count { !it.isFinite() }} invalid values)" }
     }
 
-    fun transcribe(pcm: ShortArray, hints: List<String> = emptyList(), encodedAt: (() -> Unit)? = null): String {
+    fun transcribe(pcm: ShortArray, hints: List<String> = emptyList(), closeCall: ((String) -> Unit)? = null,
+                   encodedAt: (() -> Unit)? = null): String {
         val count = pcm.size / 160
         val encoded = FloatArray(165 * 640)
         tensor(features.extract(pcm), 1, 1320, 128).use { input ->
@@ -118,7 +119,8 @@ internal class ParakeetTdt(
         val prediction = FloatArray(640)
         val frame = FloatArray(640)
         val logits = FloatArray(8198)
-        val bias = if (hints.isEmpty()) null else ParakeetBias(normalized, hints)
+        val bias = if (hints.isEmpty() && closeCall == null) null
+            else ParakeetBias(normalized, hints, pieces.takeIf { closeCall != null })
         val ids = tdtTokens(count / 8, bias, predict = { token ->
             indices(intArrayOf(token)).use { id ->
                 tensor(hidden, 2, 1, 640).use { h ->
@@ -140,6 +142,7 @@ internal class ParakeetTdt(
             }
             logits
         })
+        bias?.closeCall()?.let { closeCall?.invoke(it) }
         return ids.joinToString("") { pieces[it] }.trim()
     }
 }

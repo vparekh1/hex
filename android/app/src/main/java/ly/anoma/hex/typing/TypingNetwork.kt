@@ -144,7 +144,44 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
     private external fun score(weights: ByteBuffer, cache: ByteBuffer, ids: IntArray, prefix: Int, logs: FloatArray, fast: Boolean): Boolean
 
     override fun predict(text: String): TypingScores {
-        val ids = tokens.encode(text)
+        return tokens.scores(logits(tokens.encode(text)), first = text.isEmpty())
+    }
+
+    // Speech terms often span several tokens. Score the complete spelling with
+    // teacher forcing, sharing the prefix for both alternatives. At most seven
+    // forward passes. Never reuse the keyboard's mutable state for a recording.
+    fun prefersSpelling(context: String, heard: String, spelling: String, expired: () -> Boolean): Boolean {
+        val voice = TypingNetwork(weights, tokens, accelerated, profile)
+        val prefix = tokens.encode(context.takeLast(96).trimEnd())
+        val a = tokens.encode(" $heard").drop(1)
+        val b = tokens.encode(" $spelling").drop(1)
+        if (a.size !in 1..4 || b.size !in 1..4 || expired()) return false
+        val first = voice.logits(prefix)
+        fun cost(ids: List<Int>): Double {
+            var total = -first[ids.first()].toDouble()
+            var input = prefix
+            for (i in 1 until ids.size) {
+                if (expired()) return Double.NaN
+                input = if (input.size < 32) input + ids[i-1]
+                    else intArrayOf(0) + input.copyOfRange(2, 32) + ids[i-1]
+                total -= voice.logits(input)[ids[i]].toDouble()
+            }
+            return total
+        }
+        val original = cost(a)
+        // A repeated technical term needs both a surprising recognition and
+        // over twice its probability. For ordinary word pairs, the acoustic
+        // scores must already be close and the language model must favor the
+        // alternative by at least exp(3) (about 20 to 1).
+        val technical = spelling.any(Char::isUpperCase)
+        val floor = if (technical) 8.5 else 5.5
+        val margin = if (technical) .85 else 3.0
+        if (!original.isFinite() || original < floor) return false
+        val alternative = cost(b)
+        return alternative.isFinite() && alternative + margin < original
+    }
+
+    private fun logits(ids: IntArray): FloatArray {
         var prefix = 0
         while (prefix < minOf(previous.size, ids.lastIndex) && previous[prefix] == ids[prefix]) prefix++
         val logs = FloatArray(VOCAB)
@@ -157,7 +194,7 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
             check(score(weights, cache, ids, 0, logs, false))
         }
         previous = ids
-        return tokens.scores(logs, first = text.isEmpty())
+        return logs
     }
 
     companion object {

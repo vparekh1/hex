@@ -145,10 +145,10 @@ internal class ParakeetService : Service() {
         val to = msg.replyTo
         val command = msg.what
         val data = msg.data
-        fun send(code: Int, value: String) {
+        fun send(code: Int, value: String, tie: String? = null) {
             try {
                 to.send(Message.obtain(null as Handler?, code).apply {
-                    this.data = Bundle().apply { putString("value", value) }
+                    this.data = Bundle().apply { putString("value", value); putString("tie", tie) }
                 })
             } catch (_: RemoteException) { /* request abandoned */ }
         }
@@ -181,8 +181,10 @@ internal class ParakeetService : Service() {
                         val raw = checkNotNull(data.getByteArray("audio"))
                         val pcm = ShortArray(raw.size / 2)
                         ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)
-                        val text = model.transcribe(pcm, data.getStringArrayList("terms").orEmpty())
-                        send(1, text)
+                        var tie: String? = null
+                        val text = model.transcribe(pcm, data.getStringArrayList("terms").orEmpty(),
+                            closeCall = if (data.getBoolean("rememberTerms")) ({ tie = it }) else null)
+                        send(1, text, tie)
                     }
                 }
             } catch (error: Throwable) {

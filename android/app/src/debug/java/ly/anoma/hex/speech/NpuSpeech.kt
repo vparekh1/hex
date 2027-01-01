@@ -70,7 +70,7 @@ internal object NpuSpeech {
         }
     }
 
-    private fun call(app: Context, command: Int, data: Bundle, cancelled: () -> Boolean): String? {
+    private fun call(app: Context, command: Int, data: Bundle, closeCall: ((String) -> Unit)? = null, cancelled: () -> Boolean): String? {
         val probe = command == PROBE_TDT
         if (!probe && (!enabled(app) || cancelled())) return null
         val stage = AtomicReference("Connecting")
@@ -90,7 +90,10 @@ internal object NpuSpeech {
                     val value = response.data.getString("value").orEmpty()
                     when (response.what) {
                         TDT_PROGRESS -> { stage.set(value); if (probe) note.value = value }
-                        1 -> answer.complete(value)
+                        1 -> {
+                            response.data.getString("tie")?.let { closeCall?.invoke(it) }
+                            answer.complete(value)
+                        }
                         else -> { stage.set(value); answer.completeExceptionally(IllegalStateException()) }
                     }
                 }
@@ -155,16 +158,17 @@ internal object NpuSpeech {
         }
     }
 
-    fun decode(app: Context, pcm: ShortArray, count: Int, hints: List<String>, cancelled: () -> Boolean): String? {
+    fun decode(app: Context, pcm: ShortArray, count: Int, hints: List<String>, closeCall: ((String) -> Unit)?, cancelled: () -> Boolean): String? {
         if (!enabled(app) || testing.value || count !in 1280..ParakeetFeatures.limit || cancelled()) return null
         val task = worker.submit<String?> {
             val bytes = ByteArray(count * 2)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, 0, count)
             val data = Bundle().apply {
                 putByteArray("audio", bytes)
+                putBoolean("rememberTerms", closeCall != null)
                 putStringArrayList("terms", ArrayList(hints.filter { it.length in 1..80 }.take(NpuHints.LIMIT)))
             }
-            call(app.applicationContext, RUN_TDT, data, cancelled)
+            call(app.applicationContext, RUN_TDT, data, closeCall, cancelled)
         }
         return try {
             task.get(4500, TimeUnit.MILLISECONDS)?.takeIf { it.isNotBlank() && !cancelled() && enabled(app) }

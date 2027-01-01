@@ -112,7 +112,7 @@ internal fun modelAtTick(tick: Long, prepared: Long, prepareLoaded: Boolean, dec
     else -> ModelAtTick.Loaded
 }
 
-/** The last dictation that reached a speech model, for Labs › Diagnostics: durations only, never what was said or typed.
+/** The last dictation that reached a speech model, for Labs › Diagnostics: timings and counts only, never what was said or typed.
  * Times are ms after ✓ (after recording stopped at the time limit, [tick] false); [insertedMs] is null
  * when no text went in. [timings] are whisper.cpp's (Whisper.timings; null when today's model didn't run, since the
  * faster model gives no split), [cpuMs] the process's processor time during the decode (-1: unreadable), [ran] the
@@ -121,7 +121,8 @@ internal fun modelAtTick(tick: Long, prepared: Long, prepareLoaded: Boolean, dec
 internal class DictationTimes(val place: DictationPlace, val recordedMs: Long, val keptMs: Long, val model: ModelAtTick,
                               val modelReadyMs: Long, val tick: Boolean, val stoppedMs: Long, val decodeStartedMs: Long,
                               val decodeEndedMs: Long, val insertedMs: Long?, val cpuMs: Long, val timings: LongArray?,
-                              val ran: RanOn = RanOn.Standard, val threads: Int = 0, val choice: LanguageChoice? = null)
+                              val ran: RanOn = RanOn.Standard, val threads: Int = 0, val choice: LanguageChoice? = null,
+                              val rambler: RamblerStats? = null)
 
 /** Held in memory only, so it goes when Hex's process ends; Home and the keyboard share the process. */
 internal val lastDictation = MutableStateFlow<DictationTimes?>(null)
@@ -159,11 +160,12 @@ internal class MicCapture(
         @Volatile var tickAt = 0L
         var preparedAt = 0L
         var prepareLoaded = false
-        var stoppedAt = 0L
+        @Volatile var stoppedAt = 0L
         var recorded = 0
         var kept = 0
         var spent: SpeechModel.Spent? = null
         // Only the serial transcription worker touches these until completion.
+        val rambler = options.ramblerRanker?.let(::RamblerSession)
         val sections = StringBuilder()
         val raw = StringBuilder()
         var sectionNote: String? = null
@@ -332,7 +334,8 @@ internal class MicCapture(
             modelAtTick(ticket.tickAt, ticket.preparedAt, ticket.prepareLoaded, spent.loaded),
             if (ticket.preparedAt != 0L) ms(ticket.preparedAt) else 0,
             ticket.tickAt != 0L, ms(ticket.stoppedAt), ms(spent.startedAt), ms(spent.endedAt),
-            if (inserted != 0L) ms(inserted) else null, spent.cpuMs, spent.timings, spent.ran, spent.threads, spent.choice)
+            if (inserted != 0L) ms(inserted) else null, spent.cpuMs, spent.timings, spent.ran, spent.threads, spent.choice,
+            ticket.rambler?.stats)
     }
 
     /** This is queued directly from the recorder. No microphone read waits on a model.
@@ -342,22 +345,34 @@ internal class MicCapture(
         try {
             if (ticket.cancelled) return
             if (more) ticket.streamed = true
-            val heard = recognizer.decode(pcm, pcm.size, ticket.options, ticket.job)
+            val rambler = ticket.rambler
+            var closeCall: String? = null
+            val recognition = rambler?.recognition(ticket.options) { closeCall = it } ?: ticket.options
+            val heard = recognizer.decode(pcm, pcm.size, recognition, ticket.job)
             ticket.spent = recognizer.spent(ticket.job)
             if (ticket.cancelled) return
             val options = heard.spoken?.let(ticket.options::writtenIn) ?: ticket.options
             val raw = heard.text ?: error("No speech model result")
             if (more) options.npuContext?.previousSection(raw)
-            val formatted = if (place == DictationPlace.Keyboard) {
-                SpokenText.format(raw, options) { spoken ->
-                    DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran.let { it == RanOn.Faster || it == RanOn.Npu },
-                        note = { ticket.cleanupNote = it }) { ticket.cancelled }
+            val appended = if (rambler != null) {
+                rambler.append(context, options, ticket.sections, raw, ticket.spent?.ran, closeCall, more,
+                    stop = { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
+                    cancelled = { ticket.cancelled }, note = { ticket.cleanupNote = it })
+            } else {
+                val formatted = if (place == DictationPlace.Keyboard) {
+                    SpokenText.format(raw, options) { spoken ->
+                        DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran.let { it == RanOn.Faster || it == RanOn.Npu },
+                            note = { ticket.cleanupNote = it }) { ticket.cancelled }
+                    }
+                } else SpokenText.format(raw, options)
+                if (formatted.isNotBlank()) {
+                    if (ticket.sections.isNotEmpty()) ticket.sections.append(' ')
+                    ticket.sections.append(formatted)
                 }
-            } else SpokenText.format(raw, options)
+                formatted.isNotBlank()
+            }
             if (ticket.cancelled) return
-            if (formatted.isNotBlank()) {
-                if (ticket.sections.isNotEmpty()) ticket.sections.append(' ')
-                ticket.sections.append(formatted)
+            if (appended) {
                 if (ticket.raw.isNotEmpty()) ticket.raw.append(' ')
                 ticket.raw.append(raw)
                 ticket.written = options
@@ -365,9 +380,11 @@ internal class MicCapture(
             if (ticket.sectionNote == null) ticket.sectionNote = heard.note
             if (more && !ticket.finish && place == DictationPlace.Keyboard) DevPlusCleanup.prepare(context, options)
         } catch (_: UnsatisfiedLinkError) {
+            ticket.rambler?.reset()
             ticket.missing = true
             ticket.sectionNote = "Speech model unavailable"
         } catch (_: Exception) {
+            ticket.rambler?.reset()
             ticket.missing = true
             ticket.sectionNote = "Couldn’t transcribe. Try again."
         } finally {
@@ -412,7 +429,7 @@ internal class MicCapture(
                 spoken == DictationLanguage.English && candidates.all { it == DictationLanguage.English }
         }
         val npu = ticket.options.npuEnglish && engineFor(ticket.options) == Engine.English
-        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu)
+        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu, ticket.rambler != null)
         val pcm = ShortArray(block)
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

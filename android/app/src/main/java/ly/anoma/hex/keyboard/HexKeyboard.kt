@@ -53,6 +53,9 @@ import ly.anoma.hex.speech.DictationLanguage
 import ly.anoma.hex.speech.DictationPlace
 import ly.anoma.hex.speech.FieldWords
 import ly.anoma.hex.speech.MicCapture
+import ly.anoma.hex.speech.VoiceRanker
+import ly.anoma.hex.speech.CleanupMode
+import ly.anoma.hex.speech.Style
 import ly.anoma.hex.speech.NpuHintContext
 import ly.anoma.hex.speech.NpuSpeech
 import ly.anoma.hex.speech.RecentVoiceWords
@@ -766,10 +769,15 @@ class HexKeyboard : InputMethodService() {
         var options = preferences.options(nextEnglish)
         val voice = BuildConfig.DEBUG && feedback.voiceHints && options.acceptsTypingHints
         val npu = options.npuEnglish && options.acceptsTypingHints
-        if (!preferences.fieldWords && !voice && !(npu && feedback.voiceContacts)) return options
+        val rambler = neural != null && options.acceptsTypingHints && options.clean &&
+            options.cleanupMode == CleanupMode.Rambler && options.style != Style.Verbatim
+        if (!rambler && !preferences.fieldWords && !voice && !(npu && feedback.voiceContacts)) return options
         val editor = currentInputEditorInfo ?: return options
         val kind = FieldTyping.of(editor.inputType, editor.imeOptions)
         if (!FieldWords.allowed(kind.secure, kind.words, kind.keyEvents, kind.learns)) return options
+        if (rambler && kind.allowsContext(editor.inputType)) {
+            options = options.copy(ramblerRanker = VoiceRanker(neural::prefersSpelling))
+        }
         if (npu && kind.allowsContext(editor.inputType)) {
             val prefs = feedback
             val speech = preferences

@@ -98,7 +98,37 @@ internal object Diagnostics {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var jobs = 0L
 
-    val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running
+    data class RamblerRun(val progress: String? = null, val report: String? = null)
+    val rambler = MutableStateFlow(RamblerRun())
+    @Volatile private var stopRambler = false
+    val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running || rambler.value.progress != null
+
+    fun runRambler(context: Context) {
+        if (!BuildConfig.DEBUG || busy || keyboard.value == Speed.Waiting) return
+        val c = context.applicationContext
+        stopRambler = false
+        rambler.value = RamblerRun(progress = "Preparing the test…")
+        worker.execute {
+            val result = try {
+                if (facts.value == null) facts.value = collect(c)
+                RamblerTest.run(c, { -(++jobs) }, { if (!stopRambler) rambler.value = RamblerRun(progress = it) },
+                    { stopRambler })
+            } catch (_: java.util.concurrent.CancellationException) {
+                "Rambler test cancelled."
+            } catch (_: Exception) {
+                "Rambler test could not finish. Check the downloaded English models and try again."
+            } catch (_: LinkageError) {
+                "Rambler test could not load the model libraries."
+            }
+            rambler.value = RamblerRun(report = if (stopRambler) "Rambler test cancelled." else result)
+        }
+    }
+
+    fun cancelRambler() {
+        stopRambler = true
+        val current = rambler.value
+        if (current.progress != null) rambler.compareAndSet(current, RamblerRun(progress = "Stopping…"))
+    }
 
     fun check(context: Context) {
         val c = context.applicationContext
@@ -573,10 +603,11 @@ internal fun ranOn(ran: RanOn) = when (ran) {
 
 /** The last real dictation's durations (MicCapture's [DictationTimes]), or that there was none since Hex started. */
 internal fun lastDictationLines(t: DictationTimes?): String = buildString {
-    append("Last dictation (durations only, held in memory until Hex's process ends; a dictation discarded with ✕ isn't counted; nothing said or typed):")
+    val details = if (t?.rambler != null) "timings and counts only" else "durations only"
+    append("Last dictation ($details, held in memory until Hex's process ends; a dictation discarded with ✕ isn't counted; nothing said or typed):")
     if (t == null) { append(" none since Hex started\n"); return@buildString }
     append('\n')
-    val mark = if (t.tick) "✓" else "the 1-minute stop"
+    val mark = if (t.tick) "✓" else if (t.recordedMs > 60_000) "the recording limit" else "the 1-minute stop"
     append(when (t.place) {
         DictationPlace.Keyboard -> "  in the keyboard"
         DictationPlace.Home -> "  on Home"
@@ -600,6 +631,7 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
     append("  after $mark: ")
     append("recording stopped ${t.stoppedMs} ms, decode started ${t.decodeStartedMs} ms, decode finished ${t.decodeEndedMs} ms, ")
     append(t.insertedMs?.let { "text inserted $it ms" } ?: "no text inserted").append('\n')
+    t.rambler?.let { append("  ").append(it.summary()).append('\n') }
     val wall = t.decodeEndedMs - t.decodeStartedMs
     append("  decode $wall ms")
     if (timings != null) {

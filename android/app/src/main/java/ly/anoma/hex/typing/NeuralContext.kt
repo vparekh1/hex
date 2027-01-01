@@ -1,6 +1,7 @@
 package ly.anoma.hex.typing
 
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** One pending boundary, never a backlog of typed text. The IME only looks up completed rows.
  * A new field invalidates even an in-flight prediction for exactly the same text. */
@@ -98,6 +99,28 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
     @Synchronized fun lookup(text: String, alternatives: Boolean = false): TypingScores? {
         val key = key(text)
         return ready?.takeIf { latest?.key == key && (alternatives || key.isNotEmpty()) }
+    }
+
+    /** Called on the transcription thread. Share the typing worker and weights,
+     * but never publish speech as a keyboard prediction or enqueue a backlog. */
+    fun prefersSpelling(context: String, heard: String, spelling: String): Boolean? {
+        val deadline = System.nanoTime() + 70_000_000L
+        val task = synchronized(this) {
+            if (closed || running) return null
+            val version = epoch
+            worker.submit<Boolean?> {
+                fun expired() = System.nanoTime() >= deadline ||
+                    synchronized(this) { closed || epoch != version }
+                if (expired()) return@submit null
+                val model = (network ?: load("en")) as? TypingNetwork ?: return@submit null
+                model.prefersSpelling(context, heard, spelling, ::expired).takeUnless { expired() }
+            }
+        }
+        return try {
+            task.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+        } catch (_: Exception) {
+            null
+        } finally { task.cancel(false) }
     }
 
     @Synchronized fun clear() {

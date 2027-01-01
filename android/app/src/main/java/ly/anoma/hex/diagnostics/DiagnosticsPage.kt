@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ly.anoma.hex.Action
 import ly.anoma.hex.keyboard.hexClip
+import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.Card
 import ly.anoma.hex.Entry
 import ly.anoma.hex.Label
@@ -44,7 +45,9 @@ internal fun DiagnosticsPage() {
     val app by Diagnostics.app.collectAsState()
     val keyboard by Diagnostics.keyboard.collectAsState()
     val last by lastDictation.collectAsState()
-    val busy = app is Diagnostics.Speed.Running || keyboard is Diagnostics.Speed.Running
+    val rambler by Diagnostics.rambler.collectAsState()
+    val running = rambler.progress != null
+    val busy = app is Diagnostics.Speed.Running || keyboard is Diagnostics.Speed.Running || running
     val view = LocalView.current
     // The tap counts change while the person types in another app: read again on coming back and after each test tap.
     var taps by remember { mutableStateOf(Diagnostics.tapCounts()) }
@@ -65,6 +68,21 @@ internal fun DiagnosticsPage() {
         Entry(stringResource(R.string.diagnostics_run_keyboard), status(keyboard) ?: stringResource(R.string.diagnostics_run_keyboard_detail), "",
             if (busy) null else Diagnostics::runInKeyboard)
     }
+    if (BuildConfig.DEBUG) Group("English Rambler") {
+        Entry("Test Rambler", rambler.progress ?: if (keyboard == Diagnostics.Speed.Waiting)
+            "Finish the queued keyboard speed test first."
+        else "Check context, capitalization, 38M choices and hints. Compare streaming with a full cleanup using fixed text and the 11-second clip. No microphone.",
+            value = if (running) "Cancel" else "Run",
+            action = when {
+                running -> Diagnostics::cancelRambler
+                busy || keyboard == Diagnostics.Speed.Waiting -> null
+                else -> ({ Diagnostics.runRambler(context) })
+            }, noteLines = Int.MAX_VALUE)
+        rambler.report?.let { result ->
+            Rule()
+            Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
+        }
+    }
     Group(stringResource(R.string.diagnostics_haptics)) {
         Label(stringResource(R.string.diagnostics_haptics_detail), size = 14, muted = true, lines = Int.MAX_VALUE,
             mod = Modifier.padding(horizontal = 16.dp).padding(top = 12.dp))
@@ -82,15 +100,16 @@ internal fun DiagnosticsPage() {
         Rule()
         Entry(stringResource(R.string.diagnostics_pulse), stringResource(R.string.diagnostics_pulse_detail), "", { Diagnostics.strongPulse(context) })
     }
-    if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null) {
+    if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null && rambler.report == null) {
         Label(stringResource(R.string.diagnostics_none), muted = true, size = 14, lines = Int.MAX_VALUE)
         return
     }
-    val text = report(facts, app, keyboard, taps, last)
+    val base = report(facts, app, keyboard, taps, last)
+    val text = rambler.report?.let { "$base\n$it\n" } ?: base
     var copied by remember(text) { mutableStateOf(false) }
     Card {
         SelectionContainer {
-            BasicText(text, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+            BasicText(base, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
                 style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, color = colorResource(R.color.ink)))
         }
         Row(Modifier.padding(horizontal = 4.dp)) {

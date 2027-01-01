@@ -77,11 +77,14 @@ internal object DevPlusCleanup {
 
     /** Called on MicCapture's transcription worker. A late answer is discarded, never pasted later. */
     fun clean(context: Context, text: String, options: SpeechOptions, faster: Boolean,
-              note: (String) -> Unit = {}, cancelled: () -> Boolean = { false }): String? {
+              boundary: RamblerContext.Boundary? = null, expired: () -> Boolean = { false },
+              stats: RamblerStats? = null, note: (String) -> Unit = {}, cancelled: () -> Boolean = { false }): String? {
         if (!BuildConfig.DEBUG || text.isBlank() || text.length > 8192) return null
         val app = context.applicationContext
         return options.cleanupMode.applyTo({
-            if (cancelled()) null else timed("Smart") { tagText(app, text, options, faster) }.also {
+            if (cancelled() || expired()) null else timed("Smart", stats) {
+                tagText(app, text, options, faster) { cancelled() || expired() }
+            }.also {
                 if (it.isNullOrBlank() && options.cleanupMode.usesS1 && !cancelled()) {
                     S1Worker.status.value = "Smart did not finish. Skipped S1-mini and used Android rules."
                     note("Cleanup used Android rules.")
@@ -90,9 +93,20 @@ internal object DevPlusCleanup {
         }) { tagged ->
             val mode = options.cleanupMode
             val selected = S1Worker.current(app)
-            val result = timed(mode.name) { S1Worker.refine(app, tagged, mode, cancelled) }
+            val input = boundary?.input(tagged) ?: tagged
+            if (stats != null && !boundary?.prefix.isNullOrBlank() && !expired()) stats.overlaps++
+            val result = timed(mode.name, stats) {
+                S1Worker.refine(app, input, mode) { cancelled() || expired() }?.let { output ->
+                    if (boundary == null) output else boundary.extract(tagged, output)
+                }
+            }
+            if (result != null && stats != null) stats.accepted++
             if (!cancelled()) when {
-                result == null -> note("${mode.name} unavailable. Kept Smart text.")
+                result == null && expired() -> {
+                    S1Worker.status.value = "Rambler reached its time limit. Kept Smart text."
+                    note(S1Worker.status.value)
+                }
+                result == null -> note("${mode.name} could not use this rewrite. Kept Smart text.")
                 selected.enabled && !S1Worker.current(app).enabled -> note("${selected.engine.label} unavailable. Used CPU.")
                 mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
@@ -101,33 +115,39 @@ internal object DevPlusCleanup {
     }
 
     // Time the wait experienced after ASR, including queueing. Never record content.
-    private inline fun timed(stage: String, run: () -> String?): String? {
+    private inline fun timed(stage: String, stats: RamblerStats?, run: () -> String?): String? {
         val start = System.nanoTime()
         return run().also { result ->
             val ms = (System.nanoTime() - start) / 1_000_000
+            if (stats != null) {
+                if (stage == "Smart") stats.smartMs += ms else stats.rewriteMs += ms
+            }
             Log.d(tag, "$stage wait_ms=$ms accepted=${result != null}")
         }
     }
 
-    private fun tagText(app: Context, text: String, options: SpeechOptions, faster: Boolean): String? {
+    private fun tagText(app: Context, text: String, options: SpeechOptions, faster: Boolean, stopped: () -> Boolean): String? {
         val future = worker.submit<String?> {
-            if (!ready(app)) return@submit null
+            if (stopped() || !ready(app) || stopped()) return@submit null
             val terms = (options.vocabulary + options.recognitionHints).distinct().joinToString("\n")
             runModel(text, terms, faster, options.style == Style.Casual)
         }
-        return try {
-            future.get(2200, TimeUnit.MILLISECONDS)
-        } catch (_: TimeoutException) {
+        val deadline = System.nanoTime() + 2_200_000_000L
+        try {
+            while (!stopped() && System.nanoTime() < deadline) {
+                try {
+                    return future.get(15, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) { /* Observe Stop while native inference runs. */ }
+            }
             future.cancel(false)
-            Log.w(tag, "Cleanup timed out")
-            null
+            return null
         } catch (_: InterruptedException) {
             future.cancel(false)
             Thread.currentThread().interrupt()
-            null
+            return null
         } catch (_: Exception) {
             Log.w(tag, "Using rule fallback")
-            null
+            return null
         }
     }
 

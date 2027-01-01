@@ -159,7 +159,11 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val typingHints: TypingVoiceHints? = null,
                                    val npuEnglish: Boolean = false,
                                    val manualTerms: List<String> = vocabulary,
-                                   val npuContext: NpuHintContext? = null) {
+                                   val npuContext: NpuHintContext? = null,
+                                   val ramblerRanker: VoiceRanker? = null,
+                                   // Only the per-section copy passed to recognition carries these.
+                                   val spokenTerms: List<String> = emptyList(),
+                                   val closeCall: ((String) -> Unit)? = null) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -179,8 +183,9 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
     // Only ASR reads these additions. Formatting, cleanup and the user's
     // replacement table keep exactly their existing inputs.
     val decoderHints: List<String> get() {
-        val base = recognitionHints
-        return if (acceptsTypingHints) typingHints?.appendTo(base) ?: base else base
+        if (!acceptsTypingHints) return recognitionHints
+        val base = (recognitionHints + spokenTerms).distinctBy { it.lowercase() }
+        return typingHints?.appendTo(base) ?: base
     }
     /** These options with the terms Words in the field read; a translated dictation hints none of them. */
     fun withFieldHints(terms: List<String>) = if (translate) this else copy(fieldHints = terms)

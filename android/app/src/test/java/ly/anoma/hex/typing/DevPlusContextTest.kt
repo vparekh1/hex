@@ -337,6 +337,12 @@ class DevPlusContextTest {
         }
         val cached = TypingNetwork(weights, tokens)
         val elite = TypingNetwork(weights, tokens, useElite = true)
+        val prefix = "Make the GIF keyboard use whatever the GBoard keyboard is using for"
+        assertTrue(elite.prefersSpelling(prefix, "gifts", "GIFs") { false })
+        assertFalse(elite.prefersSpelling("I made a GIF and bought birthday", "gifts", "GIFs") { false })
+        assertFalse(elite.prefersSpelling(prefix, "gifts", "GIFs") { true })
+        assertTrue(elite.prefersSpelling("This is much faster", "then", "than") { false })
+        assertFalse(elite.prefersSpelling("This is much faster", "than", "then") { false })
         val row = cached.predict("I want to")
         val next = row.nextWords(model, "to", false)
         assertTrue(next.toString(), next.size >= 3)

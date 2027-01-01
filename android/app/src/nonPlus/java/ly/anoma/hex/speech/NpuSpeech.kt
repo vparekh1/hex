@@ -10,6 +10,6 @@ internal object NpuSpeech {
     fun disable(app: Context) {}
     fun refresh(app: Context) {}
     fun prepare(app: Context) {}
-    fun decode(app: Context, pcm: ShortArray, count: Int, hints: List<String>, cancelled: () -> Boolean): String? = null
+    fun decode(app: Context, pcm: ShortArray, count: Int, hints: List<String>, closeCall: ((String) -> Unit)?, cancelled: () -> Boolean): String? = null
     @Composable fun Settings(context: Context, fallbackReady: Boolean) {}
 }

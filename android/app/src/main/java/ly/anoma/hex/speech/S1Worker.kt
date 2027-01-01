@@ -387,7 +387,7 @@ internal object S1Worker {
         try {
             while (!cancelled() && remaining() > 0) {
                 val result = try {
-                    future.get(minOf(100L, remaining().coerceAtLeast(1)), TimeUnit.MILLISECONDS)
+                    future.get(minOf(15L, remaining().coerceAtLeast(1)), TimeUnit.MILLISECONDS)
                 } catch (_: TimeoutException) { continue }
                 return if (remaining() <= 0) timeout() else result
             }

@@ -127,6 +127,7 @@ internal object NpuHints {
 
         // Keep the user's explicit spelling when multiple sources agree.
         options.manualTerms.forEach { add(it, 230) }
+        options.spokenTerms.forEachIndexed { i, word -> add(word, 185 - i) }
         val personal = options.typingHints?.sources()
         personal?.dictionary?.forEachIndexed { index, word -> add(word, 48 - minOf(20, index / 12)) }
         if (options.learnFixes) options.fixes.forEach {

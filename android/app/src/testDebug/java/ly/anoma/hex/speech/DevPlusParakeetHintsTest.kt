@@ -48,6 +48,40 @@ class DevPlusParakeetHintsTest {
         assertEquals(281, pick(bias, 281, 283, .1f))
     }
 
+    @Test fun completedAcronymBiasesLaterAudioButOnlyForCloseCalls() {
+        val original = fake.toMutableList().apply {
+            this[274] = " GI"
+            this[275] = "F"
+            this[276] = " keyboard"
+            this[277] = " gifts"
+            this[278] = " gifs"
+        }
+        val normalized = original.map(ParakeetBias::normalize)
+        val bias = ParakeetBias(normalized, emptyList(), original)
+        pick(bias, 274)
+        pick(bias, 275)
+        pick(bias, 276)
+        assertEquals(278, pick(bias, 277, 278))
+        assertEquals(277, pick(bias, 277, 278, 3f))
+        assertEquals(277, pick(ParakeetBias(normalized, emptyList()), 277, 278))
+    }
+
+    @Test fun ordinaryWordsMustBeCloseAndCompleteInTheRealVocabulary() {
+        val original = tdtVocabulary(File("src/debug/assets/parakeet.tokens").readLines())
+        val bias = ParakeetBias(pieces, emptyList(), original)
+        val then = original.indexOf(" then")
+        val than = original.indexOf(" than")
+        assertEquals(then, pick(bias, then, than, 2f))
+        assertNull(bias.closeCall())
+        pick(bias, then, than)
+        pick(bias, original.indexOf("s"))
+        assertNull(bias.closeCall())
+        pick(bias, then, than)
+        pick(bias, 8192)
+        pick(bias, original.indexOf(" the"))
+        assertEquals("then", bias.closeCall())
+    }
+
     @Test fun finalSlotWorksAndRankMatters() {
         val last = ParakeetBias(fake, List(255) { "other $it" } + "Jai")
         assertEquals(274, pick(last, 280, 274, .15f))

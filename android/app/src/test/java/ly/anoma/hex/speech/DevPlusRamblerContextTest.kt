@@ -1,0 +1,135 @@
+package ly.anoma.hex.speech
+
+import ly.anoma.hex.diagnostics.RamblerTest
+import ly.anoma.hex.diagnostics.lastDictationLines
+import org.junit.Assert.*
+import org.junit.Test
+
+class DevPlusRamblerContextTest {
+    private val opening = "Make the GIF keyboard use whatever the GBoard keyboard is using"
+    private val target = "$opening for GIFs"
+    private fun context() = RamblerContext { prefix, heard, term ->
+        prefix == "$opening for" && heard == "gifts" && term == "GIFs"
+    }
+
+    @Test fun splitAtPauseUsesBothSectionsWithoutDuplicatingTheFirst() {
+        for (period in listOf(false, true)) {
+            val ctx = context()
+            val out = StringBuilder()
+            val stop = if (period) "." else ""
+            ctx.append(out, opening, opening + stop, ctx.boundary(opening))
+            val boundary = ctx.boundary("For gifts")
+            assertTrue(boundary.join)
+            assertEquals("For GIFs", ctx.resolve("For gifts", boundary, emptyList()))
+            assertEquals("$target.", boundary.input("For GIFs."))
+            assertEquals("for GIFs.", boundary.extract("For GIFs.", "$target."))
+            ctx.append(out, "For gifts", "For GIFs$stop", boundary)
+            assertEquals(target + stop, out.toString())
+        }
+    }
+
+    @Test fun sameSectionRequiresEarlierEvidenceAndRespectsManualSpellings() {
+        val ctx = RamblerContext { _,_,_ -> true }
+        fun resolve(text: String, words: List<String> = emptyList()) =
+            ctx.resolve(text, ctx.boundary(text), words)
+        assertEquals(target, resolve("$opening for gifts"))
+        assertEquals("I like gifts", resolve("I like gifts"))
+        assertEquals("Send gifts and a GIF", resolve("Send gifts and a GIF"))
+        assertEquals("GIF. Buy gifts", resolve("GIF. Buy gifts"))
+        assertEquals("GIF with gifts", resolve("GIF with gifts", listOf("gifts")))
+        assertEquals("GIF with gifts@example.com", resolve("GIF with gifts@example.com"))
+        assertEquals("GIF and a girl", resolve("GIF and a girl"))
+        val reject = RamblerContext { _,_,_ -> false }
+        assertEquals("GIF and gifts", reject.resolve("GIF and gifts", reject.boundary(""), emptyList()))
+    }
+
+    @Test fun ordinaryWordsRequireAnUnambiguousCloseCallFromRecognition() {
+        val ctx = RamblerContext { left,heard,other ->
+            left == "This is much faster" && heard == "then" && other == "than"
+        }
+        val text = "This is much faster then before."
+        val b = ctx.boundary(text)
+        assertEquals(text, ctx.resolve(text, b, emptyList()))
+        assertEquals(text, ctx.resolve(text, b, listOf("then"), "then"))
+        assertEquals("This is much faster than before.", ctx.resolve(text, b, emptyList(), "then"))
+        val twice = "$text And then?"
+        assertEquals(twice, ctx.resolve(twice, b, emptyList(), "then"))
+    }
+
+    @Test fun boundariesPreserveSentencesProperNamesAndNumbers() {
+        val ctx = context()
+        val out = StringBuilder()
+        ctx.append(out, "Done.", "Done", ctx.boundary("Done."))
+        assertFalse(ctx.boundary("For tomorrow").join)
+        val b = ctx.boundary("Send 4 GIFs")
+        assertEquals("Done. Send 4 GIFs.", b.input("Send 4 GIFs."))
+        assertNull(b.extract("Send 4 GIFs.", "Finished. Send 4 GIFs."))
+        assertNull(b.extract("Send 4 GIFs.", "Done. Send 5 GIFs."))
+        assertNull(b.extract("Send 4 GIFs.", "Done. "))
+        ctx.append(out, "this is", "This is", ctx.boundary("this is"))
+        for (text in listOf("For example", "Forbes", "India", "FOR", "Anderson", "In fact")) {
+            assertFalse(text, ctx.boundary(text).join)
+        }
+    }
+
+    @Test fun boundedSpokenHintsAreLocalToAnEnglishRecording() {
+        val ctx = context()
+        val out = StringBuilder()
+        ctx.append(out, opening, opening, ctx.boundary(opening))
+        val options = SpeechOptions(Style.Polished, DictationLanguage.English, true, false,
+            npuEnglish = true, spokenTerms = ctx.terms)
+        assertTrue(NpuHints.forSection(options).containsAll(listOf("GIF", "GIFs", "GBoard")))
+        assertTrue("GIFs" in options.decoderHints)
+        assertTrue(options.recognitionHints.isEmpty())
+        assertTrue(options.copy(translate = true).decoderHints.isEmpty())
+        assertTrue(NpuHints.forSection(options.copy(spoken = DictationLanguage.French)).isEmpty())
+        val long = "the word ".repeat(100)
+        ctx.append(out, long, long, ctx.boundary(long))
+        assertTrue(ctx.boundary("Next").prefix.length <= 112)
+        ctx.reset()
+        assertTrue(ctx.terms.isEmpty())
+        assertEquals("", ctx.boundary("Next").prefix)
+    }
+
+    @Test fun stopUsesOneDeadlineAcrossTheQueue() {
+        val second = 1_000_000_000L
+        assertFalse(cleanupExpired(0, 100 * second, true))
+        assertTrue(cleanupExpired(second, second + 320_000_000L, true))
+        assertFalse(cleanupExpired(second, second + 500_000_000L, false))
+        assertTrue(cleanupExpired(second, second + 840_000_000L, false))
+    }
+
+    @Test fun phoneReportsFastInsertionSeparatelyFromModelCoverage() {
+        val report = lastDictationLines(DictationTimes(DictationPlace.Keyboard, 31_000, 30_000,
+            ModelAtTick.Loaded, 0, true, 80, 100, 300, 865, 0, null, RanOn.Npu,
+            rambler = RamblerStats().apply { sections = 4; accepted = 3 }))
+        assertTrue("text inserted 865 ms" in report)
+        assertTrue("Rambler used S1-mini for 3 of 4 sections" in report)
+    }
+
+    @Test fun labClipUsesRealSectionReleaseTimesAndExactlyOneStop() {
+        val events = mutableListOf<Pair<Long, Boolean>>()
+        var streamed = 0
+        val clip = ShortArray(11 * 16000) { 1000 }
+        RamblerTest.split(clip) { samples, instant, more ->
+            events += instant to more
+            streamed += checkNotNull(samples).size
+        }
+        assertEquals(listOf(10_000_000_000L to true, 11_000_000_000L to false), events)
+        assertEquals(clip.size, streamed)
+    }
+
+    @Test fun thirtyMinutesStreamWhileRecordingWithBoundedFinalAudio() {
+        val buffer = StreamingPcm(true, earlyPauses = true, npu = true, rambler = true)
+        val frame = ShortArray(640) { 1234 }
+        var count = 0
+        fun consume(samples: ShortArray) {
+            assertTrue(samples.size <= 16000 * 10)
+            count += samples.count { it.toInt() == 1234 }
+        }
+        repeat(30 * 60 * 25) { buffer.add(frame, 640, .1, ::consume) }
+        assertTrue(count >= 1790 * 16000)
+        buffer.finish()?.let(::consume)
+        assertEquals(1800 * 16000, count)
+    }
+}

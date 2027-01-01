@@ -5,7 +5,7 @@ import kotlin.math.sqrt
 /** One microphone worker owns this rolling buffer. Each emitted section is a
  * private snapshot, safe to decode while AudioRecord continues filling it. */
 internal class StreamingPcm(private val streaming: Boolean, private val rate: Int = 16_000,
-                            private val earlyPauses: Boolean = false, private val npu: Boolean = false) {
+                            private val earlyPauses: Boolean = false, private val npu: Boolean = false, rambler: Boolean = false) {
     val limit = rate * 60 * if (streaming) 30 else 1
     private val pcm = ShortArray(rate * if (streaming) 32 else 60)
     private var size = 0
@@ -13,7 +13,12 @@ internal class StreamingPcm(private val streaming: Boolean, private val rate: In
     private var minimum = Double.MAX_VALUE
     private var split = 0
     // Leave headroom below the 13.19 s static v3 window, even at Stop immediately before a cut.
-    private val quietRange = if (npu) 10 * rate..12 * rate else 27 * rate..30 * rate
+    private val quietRange = when {
+        // Bound the last recognition + cleanup job even on CPU fallback.
+        rambler -> 7 * rate..9 * rate
+        npu -> 10 * rate..12 * rate
+        else -> 27 * rate..30 * rate
+    }
     var kept = 0
         private set
 
