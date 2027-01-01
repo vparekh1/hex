@@ -26,13 +26,17 @@ cp "$build/LICENSE-llama.cpp" "$debug/assets/cleanup-v3/"
 configure "$build-dot" -DHEX_DOTPROD=ON -DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP="$(realpath "$build/_deps/llama_cpp-src")"
 cmake --build "$build-dot" --target hexs1
 cp "$build-dot/libhexs1_dot.so" "$out/"
+configure "$build-i8mm" -DHEX_I8MM=ON -DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP="$(realpath "$build/_deps/llama_cpp-src")"
+cmake --build "$build-i8mm" --target hexs1
+cp "$build-i8mm/libhexs1_i8mm.so" "$out/"
+bash build-htp.sh
 configure "$build-vk" -DHEX_VULKAN=ON -DFETCHCONTENT_SOURCE_DIR_LLAMA_CPP="$(realpath "$build/_deps/llama_cpp-src")"
 cmake --build "$build-vk" --target hexs1
 cp "$build-vk/libhexs1_vk.so" "$out/"
 "$bin/llvm-readelf" -d "$out/libhexs1_vk.so" > "$build-vk/needed.txt"
 grep -F '[libvulkan.so]' "$build-vk/needed.txt"
 "$bin/llvm-nm" -D --defined-only "$out/libhexs1_vk.so" > "$build-vk/exports.txt"
-for method in load run abort release configureVulkan vulkanStatus; do
+for method in setup load run abort release configureVulkan vulkanStatus; do
     grep -F "Java_ly_anoma_hex_speech_S1Native_$method" "$build-vk/exports.txt"
 done
 deps="$build-vk/vk-shaderc/_deps"

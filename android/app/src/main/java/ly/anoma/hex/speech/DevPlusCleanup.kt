@@ -89,11 +89,11 @@ internal object DevPlusCleanup {
             }
         }) { tagged ->
             val mode = options.cleanupMode
-            val gpu = S1Worker.current(app).enabled
+            val selected = S1Worker.current(app)
             val result = timed(mode.name) { S1Worker.refine(app, tagged, mode, cancelled) }
             if (!cancelled()) when {
                 result == null -> note("${mode.name} unavailable. Kept Smart text.")
-                gpu && !S1Worker.current(app).enabled -> note("Vulkan unavailable. Used CPU.")
+                selected.enabled && !S1Worker.current(app).enabled -> note("${selected.engine.label} unavailable. Used CPU.")
                 mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
             result

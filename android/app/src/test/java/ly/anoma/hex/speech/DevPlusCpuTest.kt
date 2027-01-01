@@ -99,4 +99,36 @@ class DevPlusCpuTest {
         assertEquals(0, late.accepted)
         assertFalse(S1Benchmark.compare(late, cpu).contains("saves"))
     }
+
+    @Test fun acceleratorProfilesAreSeparateAndExpireOnFirmwareChange() {
+        for (engine in S1Engine.entries) {
+            assertEquals(engine, S1Engine.verified(engine.profile("A"), "A"))
+            assertEquals(S1Engine.Cpu, S1Engine.verified(engine.profile("A"), "B"))
+        }
+        assertEquals(S1Engine.Cpu, S1Engine.verified("llama-1.3.0-s1-q6-v1/A", "A"))
+        for (label in listOf("Hexagon NPU", "Vulkan fast")) {
+            val result = S1Benchmark.compare(simulate(), simulate(decodeMs = 500), label)
+            assertTrue(result, result.contains("$label saves 1.5 s"))
+            assertTrue(result, result.contains("$label · 10/10"))
+        }
+    }
+
+    @Test fun tuningUsesBothPassesAndRefusesBadText() {
+        val order = mutableListOf<Int>()
+        var time = 0L
+        fun tune(invalid: Boolean) = S1Benchmark.tune({ false }, {}, { time }, { order.add(it) }) { _, prepare ->
+            if (prepare) "1" else {
+                time += when (order.last()) {
+                    6 -> 900L
+                    3 -> 1200L
+                    else -> 1000L
+                }
+                if (invalid && order.last() == 6) "Yes." else S1Benchmark.samples[(order.size - 1) / 3].text
+            }
+        }
+        assertEquals(6, tune(false).best)
+        assertEquals(listOf(4, 6, 3, 3, 6, 4), order)
+        order.clear()
+        assertNull(tune(true).best)
+    }
 }

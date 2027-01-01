@@ -1,6 +1,11 @@
 // CPU and Vulkan builds of S1-mini run in separate processes. The Kotlin inference worker serializes load, run and release.
 // Each request gets an independent context. Never log a transcript or tokens.
 #include "copy_decode.h"
+#include "performance.h"
+#if !defined(HEX_VULKAN) && !defined(HEX_HTP)
+#define HEX_CPU
+#include "cpu_pool.h"
+#endif
 #include <jni.h>
 #include <llama.h>
 #include <ggml-backend.h>
@@ -39,6 +44,14 @@ void silent(ggml_log_level, const char *, void *) {}
 
 constexpr int context = 2048;
 bool adreno840 = false;
+#ifdef HEX_CPU
+hex::CpuPool cpu;
+#endif
+#ifdef HEX_VULKAN
+bool draft_enabled = false;
+#else
+constexpr bool draft_enabled = true;
+#endif
 // Bound temporary GPU buffers and limit the number of distinct batch shapes
 // seen by the driver. Keep the original CPU and other devices' prompt sizes.
 int prompt_batch() { return adreno840 ? 64 : 256; }
@@ -59,10 +72,19 @@ Context create_context() {
 #endif
     settings.n_ctx = context;
     settings.n_batch = settings.n_ubatch = prompt_batch();
+#ifdef HEX_CPU
+    settings.n_threads = std::min(4, cpu.threads);
+    settings.n_threads_batch = cpu.threads;
+#else
     settings.n_threads = settings.n_threads_batch = 4;
+#endif
     settings.abort_callback = expired;
     settings.abort_callback_data = &deadline;
-    return Context(llama_init_from_model(model, settings), llama_free);
+    Context ctx(llama_init_from_model(model, settings), llama_free);
+#ifdef HEX_CPU
+    if (ctx && cpu.pool) llama_attach_threadpool(ctx.get(), cpu.pool.get(), nullptr);
+#endif
+    return ctx;
 }
 
 std::vector<llama_token> tokenize(const std::string &text) {
@@ -120,26 +142,21 @@ std::string generate(const std::string &prompt, bool prepare) {
         // One-byte preparation acknowledgement. No user data crosses back.
         return adreno840 ? "2" : "1";
     }
-    std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
-        llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
-    if (!sampler) return {};
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
+    const int vocabulary = llama_vocab_n_tokens(vocab);
     std::vector<llama_token> draft;
-#ifndef HEX_VULKAN
-    // Check runs of unchanged input in one CPU pass. Only the tokens S1-mini
-    // would actually emit are accepted. Never draft from the control line.
-    if (offset > 0) {
+    // Check runs of unchanged input in a single forward pass. This works
+    // even on a cold start where no instruction cache was prepared.
+    if (draft_enabled) {
         const auto begin = prompt.find("]\n", prompt.find("<|im_start|>user\n"));
         const auto end = prompt.rfind("<|im_end|>");
         if (begin != std::string::npos && end != std::string::npos && end > begin + 2) {
             draft = tokenize(prompt.substr(begin + 2, end - begin - 2));
         }
     }
-#endif
     std::string result;
     bool complete = false;
     auto emit = [&](llama_token token) {
-        if (expired(&deadline)) return false;
+        if (expired(&deadline) || token < 0) return false;
         if (llama_vocab_is_eog(vocab, token)) {
             complete = true;
             return false;
@@ -152,11 +169,28 @@ std::string generate(const std::string &prompt, bool prepare) {
     };
     HEX_STAGE("Generating the result");
     hex::copy_decode(draft, std::min(1024, context - n),
-        [&](int row) { return llama_sampler_sample(sampler.get(), ctx.get(), row); }, emit,
+        [&](int row) { return hex::greedy(llama_get_logits_ith(ctx.get(), row), vocabulary); }, emit,
         [&](const llama_token *ids, int count, int used) { return decode(ids, count, n + used, true); },
         [&](int used) { return llama_memory_seq_rm(llama_get_memory(ctx.get()), 0, n + used, -1); });
     return complete ? result : std::string{};
 }
+}
+
+// Called only on the single inference thread, before model load. The NPU
+// service supplies the private directory containing the APK's v81 DSP code.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_ly_anoma_hex_speech_S1Native_setup(JNIEnv *env, jobject, jint threads, jboolean draft, jbyteArray dir) {
+    try {
+        if (model) return false;
+#ifdef HEX_CPU
+        cpu.setup(threads);
+#elif defined(HEX_VULKAN)
+        draft_enabled = draft;
+#else
+        if (!dir || setenv("GGML_HEXAGON_LIBHTP_DIR", bytes(env, dir).c_str(), 1)) return false;
+#endif
+        return true;
+    } catch (...) { return false; }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -184,6 +218,12 @@ Java_ly_anoma_hex_speech_S1Native_load(JNIEnv *env, jobject, jbyteArray path) {
         params.devices = devices;
         params.split_mode = LLAMA_SPLIT_MODE_NONE;
         params.n_gpu_layers = -1;
+#elif defined(HEX_HTP)
+        static ggml_backend_dev_t devices[] = { ggml_backend_dev_by_name("HTP0"), nullptr };
+        if (!devices[0]) return false;
+        params.devices = devices;
+        params.split_mode = LLAMA_SPLIT_MODE_NONE;
+        params.n_gpu_layers = -1;
 #else
         params.n_gpu_layers = 0;
 #endif
@@ -203,6 +243,9 @@ Java_ly_anoma_hex_speech_S1Native_run(JNIEnv *env, jobject, jbyteArray prompt, j
         HEX_STAGE("Tokenizing the input");
         cancelled.store(false);
         deadline = Clock::now() + std::chrono::milliseconds(millis);
+#ifdef HEX_CPU
+        hex::CpuPool::Scope affinity(cpu);
+#endif
         const auto result = generate(bytes(env, prompt), prepare);
         if (result.empty()) return nullptr;
         auto out = env->NewByteArray(jsize(result.size()));
@@ -218,6 +261,9 @@ extern "C" JNIEXPORT void JNICALL
 Java_ly_anoma_hex_speech_S1Native_release(JNIEnv *, jobject) {
     prepared.reset();
     prefix.clear();
+#ifdef HEX_CPU
+    cpu.pool.reset();
+#endif
     if (model) llama_model_free(model);
     model = nullptr;
 }

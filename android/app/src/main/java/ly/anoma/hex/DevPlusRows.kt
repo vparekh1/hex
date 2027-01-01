@@ -51,43 +51,65 @@ import ly.anoma.hex.typing.TypingBenchmark
                 val state by S1Worker.backend.collectAsState()
                 val backend = state ?: remember(app) { S1Worker.current(app) }
                 Rule()
+                val engine = backend.engine.label
                 when {
-                    running != null -> Entry(if (backend.enabled) "S1-mini on Vulkan" else "S1-mini on CPU",
-                        "Dictation uses Smart during the test. Your selection stays the same.", noteLines = 4)
+                    running != null -> Entry("S1-mini on $engine",
+                        "Dictation uses Smart during the test.", titleLines = 2, noteLines = 3)
                     backend.testing -> {
                         val progress by S1Worker.testStatus.collectAsState()
-                        Entry("Testing Vulkan", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
-                            "Cancel", { S1Worker.useCpu(app) }, noteLines = Int.MAX_VALUE)
+                        Entry("Testing $engine", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
+                            "Cancel", { S1Worker.useCpu(app) }, titleLines = 2, noteLines = Int.MAX_VALUE)
                     }
-                    backend.enabled -> Entry("S1-mini on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
-                        "Use CPU", { S1Worker.useCpu(app) }, noteLines = Int.MAX_VALUE)
-                    else -> Entry("S1-mini on CPU", backend.note.ifBlank { "CPU recommended. Avoid Vulkan if your screen has gone black during GPU use." },
-                        "Test Vulkan", { S1Worker.test(app) }, noteLines = Int.MAX_VALUE)
+                    backend.enabled -> Entry("S1-mini on $engine", backend.note,
+                        "Use CPU", { S1Worker.useCpu(app) }, titleLines = 2, noteLines = Int.MAX_VALUE)
+                    else -> Entry("S1-mini on CPU", backend.note.ifBlank {
+                        "CPU is the default. Each accelerator must pass three checks before use."
+                    }, noteLines = Int.MAX_VALUE)
+                }
+                if (!backend.testing && running == null) {
+                    for (target in S1Engine.entries) {
+                        if (target == S1Engine.Cpu || target == backend.engine) continue
+                        if (target == S1Engine.Hexagon && !S1Worker.elite) continue
+                        val detail = when (target) {
+                            S1Engine.Hexagon -> "Experimental. Uses Qualcomm Hexagon v81 if your phone allows access."
+                            S1Engine.Draft -> "Experimental. Checks up to 16 copied tokens together. Avoid if your display has gone black during GPU use."
+                            else -> "Conservative GPU mode. Generates one token at a time. Avoid if your display has gone black during GPU use."
+                        }
+                        Rule()
+                        Entry(target.label, detail, "Test", { S1Worker.test(app, target) }, titleLines = 2, noteLines = 7)
+                    }
                 }
                 if (!backend.testing) {
                     for (kind in S1Worker.Benchmark.entries) {
                         val result by kind.result.collectAsState()
                         val compare = kind == S1Worker.Benchmark.Compare
-                        val title = if (compare) "S1-mini CPU vs Vulkan" else "S1-mini CPU benchmark"
+                        val tune = kind == S1Worker.Benchmark.Tune
+                        val title = when {
+                            tune -> "Tune S1-mini CPU"
+                            compare -> "S1-mini CPU vs " + if (backend.enabled) engine else "Vulkan"
+                            else -> "S1-mini CPU benchmark"
+                        }
                         Rule()
-                        val needsVulkan = compare && !backend.enabled
+                        val needsTest = compare && !backend.enabled
                         val note = when {
-                            needsVulkan -> "Tap Test Vulkan above first to compare Rambler on CPU and GPU."
+                            needsTest -> "Test an accelerator above to compare it with CPU."
                             result.isNotBlank() -> result
+                            tune -> "Try 3, 4 and 6 threads on fixed text. Save the fastest setting for CPU cleanup."
                             compare -> "Compare the wait after Stop for the same 2, 3 and 5 minutes of English dictation. Uses fixed text, no microphone."
                             else -> "Estimate the wait after 2, 3 and 5 minutes of English dictation with Rambler. Uses fixed text, no microphone."
                         }
                         val label = when {
                             running == kind -> "Cancel"
                             compare -> "Compare"
+                            tune -> "Tune"
                             else -> "Test"
                         }
                         val action: (() -> Unit)? = when {
                             running == kind -> S1Worker::cancelBenchmark
-                            running != null || needsVulkan -> null
+                            running != null || needsTest -> null
                             else -> { { S1Worker.startBenchmark(app, kind) } }
                         }
-                        Entry(title, note, label, action, titleLines = 2, noteLines = Int.MAX_VALUE)
+                        Entry(title, note, label, action, titleLines = 3, noteLines = Int.MAX_VALUE)
                     }
                 }
                 if (confirm) {

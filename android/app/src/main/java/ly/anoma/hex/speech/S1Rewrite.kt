@@ -5,10 +5,11 @@ internal object S1Rewrite {
     data class Attempt(val text: String? = null, val issue: String? = null)
 
     fun run(original: String, mode: CleanupMode, vulkan: Boolean, cancelled: () -> Boolean,
-            attempt: (Boolean) -> Attempt, disableGpu: (String) -> Unit, report: (String) -> Unit): String? {
+            attempt: (Boolean) -> Attempt, disableGpu: (String) -> Unit, report: (String) -> Unit,
+            accelerator: String = "Vulkan"): String? {
         var gpu = vulkan
         while (!cancelled()) {
-            val engine = if (gpu) "Vulkan" else "CPU"
+            val engine = if (gpu) accelerator else "CPU"
             report("Running ${mode.name} on $engine…")
             val response = attempt(gpu)
             if (cancelled()) return null

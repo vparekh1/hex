@@ -39,21 +39,21 @@ internal object S1Benchmark {
             waits.joinToString("\n") { "≈${it.minutes} min · ${it.label()}" } + "\n" + summary()
     }
 
-    fun compare(cpu: Report, vulkan: Report): String = buildString {
+    fun compare(cpu: Report, vulkan: Report, label: String = "Vulkan"): String = buildString {
         appendLine("Estimated wait after Stop at 140 words/min, S1-mini only.")
         for ((a, b) in cpu.waits.zip(vulkan.waits)) {
-            appendLine("${a.minutes} min · CPU ${a.label()} · Vulkan ${b.label()}")
+            appendLine("${a.minutes} min · CPU ${a.label()} · $label ${b.label()}")
             // A rejected rewrite anywhere in the recording makes the workloads unequal.
             val delta = a.ms - b.ms
             appendLine(when {
                 a.fallbacks + b.fallbacks > 0 -> "Skipped comparison due to fallback."
-                delta >= 100 -> "Vulkan saves ${seconds(delta)}."
+                delta >= 100 -> "$label saves ${seconds(delta)}."
                 delta <= -100 -> "CPU saves ${seconds(-delta)}."
                 else -> "Within 0.1 s."
             })
         }
         appendLine("CPU · ${cpu.summary()}")
-        appendLine("Vulkan · ${vulkan.summary()}")
+        appendLine("$label · ${vulkan.summary()}")
         append("Excludes speech recognition and Smart.")
     }
 
@@ -102,6 +102,33 @@ internal object S1Benchmark {
             if (count in listOf(4, 6, 10)) waits += Wait(count / 2, available - boundary, count - accepted)
         }
         return Report(waits, loadMs, time, accepted, preserved, input, output)
+    }
+
+    data class Trial(val best: Int?, val message: String)
+
+    // Interleave opposite orders to reduce the effect of warming and throttling.
+    // Every thread count sees exactly the same two fixed sentences.
+    fun tune(cancelled: () -> Boolean, progress: (String) -> Unit, clock: () -> Long,
+             load: (Int) -> Unit, run: (ByteArray, Boolean) -> String?): Trial {
+        val times = mutableMapOf<Int, Long>()
+        val counts = listOf(4, 6, 3)
+        for (round in 0..1) {
+            val sample = samples[round]
+            for (count in if (round == 0) counts else counts.reversed()) {
+                if (cancelled()) throw CancellationException()
+                progress("Testing $count CPU threads · pass ${round + 1}/2")
+                load(count)
+                val timing = sample(sample.text, true, cancelled, clock, run)
+                if (timing.result == null || !timing.result.contains(sample.key, true) ||
+                    (round == 0 && "2:30" !in timing.result)) {
+                    return Trial(null, "A section failed validation. Kept the previous thread count.")
+                }
+                times[count] = (times[count] ?: 0L) + timing.latency
+            }
+        }
+        val best = times.minBy { it.value }.key
+        val summary = times.entries.joinToString(" · ") { "${it.key} threads ${seconds(it.value / 2)}" }
+        return Trial(best, "Selected $best threads. Average rewrite time after prefill. $summary.")
     }
 
     fun measure(loadMs: Long, cancelled: () -> Boolean, progress: (String) -> Unit,

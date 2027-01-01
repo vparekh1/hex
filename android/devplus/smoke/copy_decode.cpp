@@ -2,6 +2,8 @@
 #include "../../app/src/main/cpp/s1/copy_decode.h"
 #include <cassert>
 #include <numeric>
+#include <random>
+#include "../../app/src/main/cpp/s1/performance.h"
 
 using Tokens = std::vector<int>;
 
@@ -38,6 +40,15 @@ int check(Tokens draft, Tokens reference, int limit = 1024, bool failTrim = fals
 }
 
 int main() {
+    std::mt19937 rng(1234);
+    std::vector<float> logits;
+    assert(hex::greedy(nullptr, 0) == -1);
+    for (int n = 1; n <= 4096; ++n) {
+        logits.push_back(float(rng() % 13));
+        // Includes ties in different lanes and incomplete vectors.
+        assert(hex::greedy(logits.data(), n) ==
+               std::max_element(logits.begin(), logits.end()) - logits.begin());
+    }
     Tokens input(64);
     std::iota(input.begin(), input.end(), 1);
     assert(check({}, input) == 64);

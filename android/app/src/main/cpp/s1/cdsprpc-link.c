@@ -1,0 +1,21 @@
+// Link-time symbol list only. Never package this file's output. Android must
+// provide Qualcomm's own FastRPC library to load the optional NPU backend.
+#define IMPORT(name) __attribute__((visibility("default"))) void name(void) { __builtin_trap(); }
+IMPORT(rpcmem_alloc)
+IMPORT(rpcmem_alloc2)
+IMPORT(rpcmem_free)
+IMPORT(rpcmem_to_fd)
+IMPORT(fastrpc_mmap)
+IMPORT(fastrpc_munmap)
+IMPORT(dspqueue_create)
+IMPORT(dspqueue_close)
+IMPORT(dspqueue_export)
+IMPORT(dspqueue_write)
+IMPORT(dspqueue_read)
+IMPORT(remote_handle64_open)
+IMPORT(remote_handle64_invoke)
+IMPORT(remote_handle_control)
+IMPORT(remote_handle64_control)
+IMPORT(remote_session_control)
+IMPORT(remote_handle64_close)
+IMPORT(remote_system_request)

@@ -61,27 +61,33 @@ The keyboard preloads weights while recording. S1-mini has 2,048 context tokens,
 
 ## Long dictation and CPU test
 
-Dev Plus records up to 30 minutes. During English keyboard dictation with Intelligent or Rambler, Hex can send completed sections for transcription and cleanup at a 600 ms pause after eight seconds. All modes still prefer a 400 ms pause after 24 seconds or a quiet point between 27 and 30 seconds of continuous speech. Continuous speech can split a word. Text is inserted together after Stop, in order, once the tail and queued work finish. Cancel discards the entire session. No audio is written to storage. Each section has independent cleanup context, so review the joins before sending.
+Dev Plus records up to 30 minutes. During English keyboard dictation with Intelligent or Rambler, Hex can send completed sections for transcription and cleanup at a 480 ms pause after five seconds. All modes still prefer a 400 ms pause after 24 seconds or a quiet point between 27 and 30 seconds of continuous speech. Continuous speech can split a word. Text is inserted together after Stop, in order, once the tail and queued work finish. Cancel discards the entire session. No audio is written to storage. Each section has independent cleanup context, so review the joins before sending.
 
 **Settings → Dictation → S1-mini CPU benchmark → Test** runs ten fixed 70-word English sections through the installed CPU model and tests Intelligent on two short prompts. It simulates 140 words per minute in continuous 30-second sections, without early pauses and without waiting in real time. The 2-, 3- and 5-minute estimates subtract the processing time that fits while you speak. They include remaining S1-mini work and exclude speech recognition, Smart cleanup and UI time. The report counts accepted results, key detail checks, word counts and fallbacks. These checks do not measure overall editing quality. Testing leaves the chosen backend unchanged.
 
-After **Test Vulkan** passes, choose **Settings → Dictation → S1-mini CPU vs Vulkan → Compare**. Hex runs the same ten Rambler sections on CPU, unloads the model, then repeats them through the Vulkan service. Both runs use the normal 12-second rewrite limit. The comparison shows estimated waits after Stop at 2, 3 and 5 minutes, plus model load time and total processing time for each run. If any section falls back, Hex skips the speed comparison for every duration containing it. A GPU service failure ends the comparison and shows the CPU results and error. Dictation uses Smart during the test. You can cancel without changing your selected backend. For more consistent results, start with a cool phone and repeat the test.
+**Tune S1-mini CPU → Tune** runs two fixed 70-word samples with three, four and six threads, reversing the order on the second pass. It saves the fastest average rewrite time after prefill only if every attempt finishes, passes the transcript guard and retains the sample's key detail. Cancel or a failed check keeps the previous setting. The CPU benchmark identifies the active kernel and thread limit. Android can further restrict which cores the app may use.
 
-## Optional Vulkan comparison
+## Optional accelerator comparison
 
-Stay on CPU if GPU use has caused a display blackout. After the model download, open **Settings → Dictation → S1-mini on CPU → Test Vulkan**. Keep Settings open for up to five minutes while the phone compiles shaders and checks three fixed sample transcripts. The test shows elapsed time, the current step, and how many shaders were compiled, reused and saved. Failures include the last step. The normal runtime budget is unchanged. The first two probes must preserve a negation and time and a question exactly. Then a 70-word Rambler section must finish and pass validation using the normal service and 12-second request deadlines. You can tap **Use CPU** at any time. Standard and Smart are unchanged.
+CPU is the default. Stay on CPU if GPU use has caused a display blackout. Under **Settings → Dictation**, choose **Test** beside one of these options. A successful test selects that mode for dictation. **Use CPU** switches back at any time.
 
-The ARM64 inference libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). This includes the [Qualcomm 8-bit vector workaround](https://github.com/ggml-org/llama.cpp/pull/30821) for the Adreno 840 and related devices. The app uses Android's installed Vulkan driver and makes no system changes. GPU inference runs in a private service process with flash attention disabled. The CPU library has no Vulkan dependency.
+* **Vulkan** keeps the single-token GPU decoder for comparison.
+* **Vulkan fast** enables speculative verification on the GPU. Both Vulkan modes keep the Adreno 840 prompt batch limit and synchronize between batches.
+* **Hexagon NPU** appears on Snapdragon 8 Elite Gen 5. It needs the phone's public FastRPC driver, access to the compute DSP and v81 support. An unavailable driver or a blocked session leaves CPU selected. No root or firmware changes are required.
 
-The CPU path checks Android’s ARM64 hardware capabilities before loading the dot product and FP16 variant. This allows Snapdragon 8 Elite Gen 5 devices to use accelerated quantized kernels and keeps a baseline ARM64 library available for other phones. The Vulkan worker has its own library and verification profile. If the driver reports VK_ERROR_UNKNOWN when creating a pipeline, Hex retries that pipeline once with driver optimization disabled. A second failure reports the kernel name and error code.
+Keep Settings open for up to five minutes. Each mode has a separate verification record tied to the firmware. The model must preserve a time and negation, reproduce a question exactly and pass the normal transcript checks on a 70-word section under the dictation deadline. A failed test leaves CPU selected. During a test, dictation uses Smart.
+
+**S1-mini CPU vs the selected accelerator → Compare** runs the same ten fixed sections on CPU, unloads the model, then repeats them on the selected accelerator. It reports estimated waits after Stop at two, three and five minutes, model load time and total processing time. It skips speed claims for intervals with failed text checks. A service failure ends the comparison and shows the CPU results and error. Benchmarking never retries failed accelerator samples on CPU. Compare starts with CPU each time, so let the phone cool between tests.
+
+The ARM64 libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). CPU inference checks the hardware flags for INT8 matrix multiplication, dot products and FP16 before loading an optimized variant. The worker reuses its thread pool, caps single-token work at four threads and uses up to six for batches on Snapdragon 8 Elite Gen 5. If core frequencies are available it prefers the fastest permitted cores, restoring the caller's affinity when done.
+
+The Vulkan and Hexagon services each run in their own private process. The Hexagon host library links directly to Android's optional vendor driver. Only the v81 DSP program built from pinned sources is staged from the signed APK into private storage. The link-time import library never ships. A missing driver, timeout or dead service during dictation switches to CPU and retries the same section once, with up to 12 additional seconds. Cancellation prevents a retry. Invalid rewrites leave the Smart result intact.
 
 The private Android code cache holds compiled SPIR-V for static shader recipes and fused operations compiled during verification. Real dictation can reuse matching fused shaders but cannot write new fused variants. The key includes the backend version, firmware, device-specific recipe and optimization setting. Cache misses, evictions and invalid entries trigger recompilation. The driver may still need to build pipelines. No transcript data enters the cache.
 
-A failed check keeps CPU selected. A runtime GPU disconnect, timeout or empty result switches to CPU and retries the same section once, with up to 12 additional seconds. Cancellation prevents a retry. The benchmark never retries a GPU sample on CPU. The normal transcript guard still checks every rewrite. A failed validation retains the Smart result. The three test cases cannot guarantee correctness on every prompt. After a firmware fingerprint change or a model/backend revision, rerun the test. If updating llama.cpp, also bump the verified profile in S1Worker.kt.
-
 ## Build
 
-On Ubuntu with Python 3, JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1 Ninja, patch and stable Rust, run these commands from the repository root.
+Use Ubuntu with Python 3, JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.2 or newer, Make, Ninja, patch and stable Rust. The Hexagon build also installs Android NDK 29.0.14206865 with sdkmanager if absent and verifies the SHA-256 of the [Hexagon SDK Community Edition](https://github.com/snapdragon-toolchain/hexagon-sdk/releases/tag/v6.7.0.0) before building. Run these commands from the repository root.
 
 ```sh
 rustup target add aarch64-linux-android
@@ -114,7 +120,7 @@ JAVA_TOOL_OPTIONS="-Dhex.typing.library=$PWD/devplus/target/libhextyping.so" \
 
 ## Measure cleanup on the Find X9 Ultra
 
-During recording, only the fixed S1-mini instructions and control line go into the prepared context. Each dictation consumes that context once. For CPU inference, Hex uses the input as a draft to check up to 16 likely copied tokens in one pass. After a mismatch it discards unused predictions and shrinks the batch. Vulkan uses single-token generation and limits Adreno 840 prompt batches to 64 tokens. Both backends use greedy decoding and the same transcript checks. Floating-point differences can change the result.
+During recording, only the fixed S1-mini instructions and control line go into the prepared context. Each dictation consumes that context once. For CPU, Vulkan fast and Hexagon, Hex uses the input as a draft to check up to 16 likely copied tokens in one pass. After a mismatch it discards unused predictions and shrinks the batch. All backends use greedy decoding and the same transcript checks. Floating-point differences can change the result.
 
 On Snapdragon 8 Elite Gen 5 (SM8850), Smart requests half precision for 40 large projections when native FP16 is supported. It retains full precision for attention scores, normalization, the classifier heads and decoding. If the graph layout or warm-up fails it retries the original full-precision model.
 
@@ -137,7 +143,7 @@ adb logcat -v raw -T "$(adb shell date +%s).000" -s HexDevPlus:D > optimized.log
 python3 android/devplus/smoke/compare.py Intelligent baseline.log optimized.log
 ```
 
-Check `Smart fp16=true` during optimized startup, `S1-mini CPU dotprod=true` on capable ARM64 CPUs and `adreno840=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and S1-mini waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
+Check `Smart fp16=true` during optimized startup, the CPU benchmark’s kernel label and `adreno840=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and S1-mini waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
 
 For Linux smoke tests run the following from android/devplus after the release build above. Both precision paths use the same bundled model. Host timings do not predict Android performance.
 

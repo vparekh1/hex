@@ -1,0 +1,25 @@
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -444,7 +444,12 @@
+     std::unordered_set<ggml_hexagon_session *> clones;
+ 
+     ggml_hexagon_rpcmem_block(size_t size) {
+-        base = (uint8_t *) rpcmem_alloc2(RPCMEM_HEAP_ID_SYSTEM, RPCMEM_DEFAULT_FLAGS, size);
++        // Keep FastRPC's legacy allocator fallback for Android vendor drivers.
++        if (rpcmem_alloc2) {
++            base = (uint8_t *) rpcmem_alloc2(RPCMEM_HEAP_ID_SYSTEM, RPCMEM_DEFAULT_FLAGS, size);
++        } else if (size <= INT32_MAX) {
++            base = (uint8_t *) rpcmem_alloc(RPCMEM_HEAP_ID_SYSTEM, RPCMEM_DEFAULT_FLAGS, (int) size);
++        }
+         if (!base) {
+             throw std::runtime_error("ggml-hex: rpcmem_alloc failed");
+         }
+@@ -3645,7 +3650,7 @@
+     domain_info.sys.max_domains = 0;
+     domain_info.sys.flags       = DOMAINS_LIST_FLAGS_SET_TYPE(0, FASTRPC_NSP);
+ 
+-    int err = remote_system_request(&domain_info);
++    int err = remote_system_request ? remote_system_request(&domain_info) : AEE_EUNSUPPORTEDAPI;
+     if (err == AEE_SUCCESS && domain_info.sys.num_domains > 0) {
+         std::vector<fastrpc_domain> domains(domain_info.sys.num_domains);
+         domain_info.sys.domains     = domains.data();

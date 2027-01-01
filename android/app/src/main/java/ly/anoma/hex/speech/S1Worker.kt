@@ -21,22 +21,34 @@ internal object S1Worker {
     private val lock = Any()
     private var active: Any? = null
 
-    data class Backend(val enabled: Boolean, val testing: Boolean = false, val note: String = "")
+    data class Backend(val engine: S1Engine = S1Engine.Cpu, val testing: Boolean = false, val note: String = "") {
+        val enabled get() = !testing && engine != S1Engine.Cpu
+    }
     val backend = MutableStateFlow<Backend?>(null)
     val testStatus = MutableStateFlow("")
-    @Volatile private var gpu: VulkanConnection? = null
-    private val identity get() = "llama-1.3.0-s1-q6-v1/" + android.os.Build.FINGERPRINT
+    @Volatile private var accelerator: AcceleratorConnection? = null
+    private val firmware get() = android.os.Build.FINGERPRINT
     private fun prefs(app: Context) = app.getSharedPreferences("s1-vulkan", Context.MODE_PRIVATE)
+    val elite get() = android.os.Build.SOC_MODEL.let {
+        it.contains("SM8850", true) || it.contains("8 Elite Gen 5", true)
+    }
 
     @Synchronized fun current(app: Context): Backend = backend.value ?: Backend(
-        prefs(app).getString("verified", null) == identity
+        S1Engine.verified(prefs(app).getString("verified", null), firmware)
     ).also { backend.value = it }
 
-    @Synchronized private fun select(app: Context, enabled: Boolean, note: String) {
-        prefs(app).edit().putString("verified", if (enabled) identity else null).apply()
-        backend.value = Backend(enabled, note = note)
+    @Synchronized private fun select(app: Context, engine: S1Engine, note: String) {
+        prefs(app).edit().putString("verified", engine.profile(firmware)).apply()
+        backend.value = Backend(engine, note = note)
         status.value = ""
+        Benchmark.Compare.result.value = ""
     }
+
+    private fun threads(app: Context) =
+        prefs(app).getInt("threads", if (elite) 6 else 4).coerceIn(2, 6)
+
+    private fun loadCpu(app: Context, count: Int): Boolean =
+        S1Native.setup(count, true, null) && S1Native.load(S1Model.file(app).absolutePath.encodeToByteArray())
 
     fun retireOldModel(app: Context) {
         worker.execute {
@@ -46,12 +58,12 @@ internal object S1Worker {
     }
 
     fun useCpu(app: Context) {
-        select(app, false, "Using CPU.")
+        select(app, S1Engine.Cpu, "Using CPU.")
         unload()
     }
 
     enum class Benchmark {
-        Cpu, Compare;
+        Cpu, Compare, Tune;
         val result = MutableStateFlow("")
     }
     val benchmark = MutableStateFlow<Benchmark?>(null)
@@ -87,12 +99,12 @@ internal object S1Worker {
             fun cancelled() = stopBenchmark
             fun checkRunning() { if (cancelled()) throw CancellationException() }
             fun progress(step: String) {
-                result.value = (if (cpu == null) "CPU" else "Vulkan") + " · $step"
+                result.value = (if (cpu == null) "CPU" else selected.engine.label) + " · $step"
             }
             fun failure(note: String) {
                 val completed = cpu
                 result.value = if (completed == null) "CPU test failed. $note"
-                    else "Vulkan comparison incomplete. $note\nCPU · ${completed.single()}"
+                    else "${selected.engine.label} comparison incomplete. $note\nCPU · ${completed.single()}"
             }
             try {
                 release()
@@ -101,14 +113,29 @@ internal object S1Worker {
                     failure("Free at least 1.5 GB of RAM and check the S1-mini installation.")
                     return@execute
                 }
+                if (kind == Benchmark.Tune) {
+                    val trial = S1Benchmark.tune(::cancelled, ::progress, ::now, { count ->
+                        release()
+                        loaded = loadCpu(app, count)
+                        check(loaded)
+                    }, ::runCpu)
+                    checkRunning()
+                    if (trial.best != null) {
+                        prefs(app).edit().putInt("threads", trial.best).apply()
+                        Benchmark.Cpu.result.value = ""
+                        Benchmark.Compare.result.value = ""
+                    }
+                    result.value = "${S1Native.kernel} · ${trial.message}"
+                    return@execute
+                }
                 progress("Loading S1-mini…")
                 val start = now()
-                loaded = S1Native.load(S1Model.file(app).absolutePath.encodeToByteArray())
+                loaded = loadCpu(app, threads(app))
                 checkRunning()
                 check(loaded)
                 val loadMs = now() - start
                 if (kind == Benchmark.Cpu) {
-                    result.value = S1Benchmark.measure(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
+                    result.value = "${S1Native.kernel} · up to ${threads(app)} threads\n" + S1Benchmark.measure(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
                     return@execute
                 }
                 val baseline = S1Benchmark.rambler(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
@@ -119,27 +146,28 @@ internal object S1Worker {
                     failure("Free at least 1.5 GB of RAM and check the S1-mini installation.")
                     return@execute
                 }
-                // Use the normal GPU service directly. A failed request must never time a CPU retry.
+                // Use the normal accelerator service directly. A failed request must never time a CPU retry.
                 progress("Loading S1-mini…")
-                val remote = VulkanConnection(app).also { gpu = it }
+                val remote = AcceleratorConnection(app, selected.engine).also { accelerator = it }
                 val budget = S1Benchmark.BUDGET_MS.toLong()
-                val gpuStart = now()
+                val remoteStart = now()
                 if (remote.request(null, budget, cancelled = ::cancelled) == null) {
                     checkRunning()
-                    failure(remote.failure ?: "GPU startup failed.")
+                    failure(remote.failure ?: "Accelerator startup failed.")
                     return@execute
                 }
-                val accelerated = S1Benchmark.rambler(now() - gpuStart, ::cancelled, ::progress, ::now) { prompt, prepare ->
+                val accelerated = S1Benchmark.rambler(now() - remoteStart, ::cancelled, ::progress, ::now) { prompt, prepare ->
                     val bytes = remote.request(prompt, budget, prepare, cancelled = ::cancelled)
                     checkRunning()
                     checkNotNull(bytes).decodeToString(throwOnInvalidSequence = true)
                 }
-                result.value = S1Benchmark.compare(baseline, accelerated)
+                result.value = "${S1Native.kernel} · up to ${threads(app)} threads\n" +
+                    S1Benchmark.compare(baseline, accelerated, selected.engine.label)
             } catch (_: CancellationException) {
                 result.value = "Benchmark cancelled."
             } catch (e: Throwable) {
                 if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
-                failure(gpu?.failure ?: "Could not complete the test (${e.javaClass.simpleName}).")
+                failure(accelerator?.failure ?: "Could not complete the test (${e.javaClass.simpleName}).")
             } finally {
                 release()
                 benchmark.value = null
@@ -147,9 +175,11 @@ internal object S1Worker {
         }
     }
 
-    @Synchronized fun test(app: Context) {
+    @Synchronized fun test(app: Context, engine: S1Engine) {
+        if (engine == S1Engine.Cpu || (engine == S1Engine.Hexagon && !elite)) return
         if (benchmark.value != null || current(app).testing || !S1Model.installed(app)) return
-        val testing = Backend(false, testing = true)
+        select(app, S1Engine.Cpu, "")
+        val testing = Backend(engine, testing = true)
         testStatus.value = "Waiting for the cleanup worker"
         backend.value = testing
         worker.execute {
@@ -167,15 +197,15 @@ internal object S1Worker {
                 if (!S1Model.installed(app)) "The S1-mini model is missing"
                 else if (!enoughMemory(app)) "Low memory. Free at least 1.5 GB of RAM and retry"
                 else {
-                    val remote = VulkanConnection(app).also { gpu = it }
+                    val remote = AcceleratorConnection(app, engine).also { accelerator = it }
                     fun request(data: ByteArray?, prepare: Boolean = false): ByteArray? {
                         report("")
                         return remote.request(data, VulkanCheck.BUDGET_MS - elapsed(), prepare, ::report) {
                             backend.value !== testing
                         }
                     }
-                    step = "Starting the GPU service"
-                    if (request(null) == null) remote.failure ?: "GPU startup failed"
+                    step = "Starting the ${engine.label} service"
+                    if (request(null) == null) remote.failure ?: "Accelerator startup failed"
                     else {
                         val mismatch = VulkanCheck.failure { text, ramble ->
                             val name = if (ramble) "2/3 Rambler" else "1/3 Intelligent"
@@ -200,7 +230,7 @@ internal object S1Worker {
                     }
                 }
             } catch (_: java.nio.charset.CharacterCodingException) {
-                "GPU returned invalid text"
+                "Accelerator returned invalid text"
             } catch (e: Exception) {
                 "Test error (${e.javaClass.simpleName})"
             }
@@ -208,12 +238,12 @@ internal object S1Worker {
                 val seconds = elapsed() / 1000
                 if (backend.value !== testing) release()
                 else if (issue == null && S1Model.installed(app)) {
-                    val counts = gpu?.stage?.substringAfter("Shaders ", "").orEmpty()
-                    select(app, true, "All three samples passed in ${seconds}s." + if (counts.isEmpty()) "" else " Shaders $counts.")
+                    val counts = accelerator?.stage?.substringAfter("Shaders ", "").orEmpty()
+                    select(app, engine, "All three samples passed in ${seconds}s." + if (counts.isEmpty()) "" else " Shaders $counts.")
                     refreshExpiry()
                 } else {
                     release()
-                    select(app, false, "$step (${seconds}s). ${issue ?: "S1-mini model removed"}. Staying on CPU.")
+                    select(app, S1Engine.Cpu, "$step (${seconds}s). ${issue ?: "S1-mini model removed"}. Staying on CPU.")
                 }
             }
         }
@@ -225,8 +255,8 @@ internal object S1Worker {
     }
 
     private fun release() {
-        gpu?.close()
-        gpu = null
+        accelerator?.close()
+        accelerator = null
         expiry?.cancel(false)
         if (loaded) S1Native.release()
         loaded = false
@@ -243,7 +273,7 @@ internal object S1Worker {
         if (!S1Model.installed(app)) return false
         val info = ActivityManager.MemoryInfo()
         app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-        if (info.lowMemory || info.availMem < (if (loaded || gpu != null) 512L else 1536L) * 1024 * 1024) {
+        if (info.lowMemory || info.availMem < (if (loaded || accelerator != null) 512L else 1536L) * 1024 * 1024) {
             release()
             return false
         }
@@ -253,17 +283,17 @@ internal object S1Worker {
     private fun ready(app: Context, prefix: ByteArray? = null): Boolean {
         if (current(app).enabled) {
             if (!enoughMemory(app)) return false
-            if (gpu == null || prefix != null) {
-                val remote = gpu ?: VulkanConnection(app).also { gpu = it }
+            if (accelerator == null || prefix != null) {
+                val remote = accelerator ?: AcceleratorConnection(app, current(app).engine).also { accelerator = it }
                 val ack = remote.request(prefix, 12000, prepare = true) { !current(app).enabled }
                 if (ack == null) {
                     release()
                     if (!current(app).enabled) return false
-                    select(app, false, "${remote.failure ?: "Vulkan could not load the model"}. Switched to CPU.")
+                    select(app, S1Engine.Cpu, "${remote.failure ?: "Accelerator could not load the model"}. Switched to CPU.")
                     return readyCpu(app, prefix)
                 }
                 val adreno = ack.singleOrNull() == '2'.code.toByte()
-                Log.d("HexDevPlus", "Vulkan prefill=${prefix != null} adreno840=$adreno")
+                Log.d("HexDevPlus", "${remote.engine.label} prefill=${prefix != null} adreno840=$adreno")
             }
             refreshExpiry()
             return true
@@ -272,9 +302,9 @@ internal object S1Worker {
     }
 
     private fun readyCpu(app: Context, prefix: ByteArray? = null): Boolean {
-        if (gpu != null) release()
+        if (accelerator != null) release()
         if (!enoughMemory(app)) return false
-        if (!loaded) loaded = S1Native.load(S1Model.file(app).absolutePath.encodeToByteArray())
+        if (!loaded) loaded = loadCpu(app, threads(app))
         if (loaded) {
             refreshExpiry()
             if (prefix != null) S1Native.run(prefix, 12000, prepare = true)
@@ -304,37 +334,37 @@ internal object S1Worker {
             attempt = { vulkan -> attempt(app, prompt, vulkan, ::stopped) },
             disableGpu = { issue ->
                 synchronized(this) {
-                    if (backend.value === selected) select(app, false, "$issue Switched to CPU.")
+                    if (backend.value === selected) select(app, S1Engine.Cpu, "$issue Switched to CPU.")
                 }
             },
-            report = { status.value = it })
+            report = { status.value = it }, accelerator = selected.engine.label)
     }
 
     private fun attempt(app: Context, prompt: ByteArray, vulkan: Boolean,
                         cancelled: () -> Boolean): S1Rewrite.Attempt {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(S1Benchmark.BUDGET_MS.toLong())
         fun remaining() = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
-        val engine = if (vulkan) "Vulkan" else "CPU"
+        val engine = if (vulkan) current(app).engine.label else "CPU"
         fun timeout(): S1Rewrite.Attempt {
-            val stage = if (vulkan) gpu?.stage?.let { " Last stage was $it." }.orEmpty() else ""
+            val stage = if (vulkan) accelerator?.stage?.let { " Last stage was $it." }.orEmpty() else ""
             return S1Rewrite.Attempt(issue = "$engine timed out after 12 s.$stage")
         }
         val token = Any()
         val future = worker.submit<S1Rewrite.Attempt> {
             if (cancelled() || remaining() <= 0) return@submit timeout()
             if (vulkan) {
-                if (!current(app).enabled) return@submit S1Rewrite.Attempt(issue = "Vulkan unavailable.")
-                if (!enoughMemory(app)) return@submit S1Rewrite.Attempt(issue = "Low GPU memory.")
+                if (!current(app).enabled) return@submit S1Rewrite.Attempt(issue = "Accelerator unavailable.")
+                if (!enoughMemory(app)) return@submit S1Rewrite.Attempt(issue = "Low memory.")
                 // A cold request can load and run in one IPC. The same deadline
                 // covers binding, model load and generation, even without prefill.
-                val remote = gpu ?: VulkanConnection(app).also { gpu = it }
+                val remote = accelerator ?: AcceleratorConnection(app, current(app).engine).also { accelerator = it }
                 val result = try {
                     remote.request(prompt, remaining()) { cancelled() || !current(app).enabled }
                         ?.decodeToString(throwOnInvalidSequence = true)
                 } catch (_: java.nio.charset.CharacterCodingException) { null }
                 if (result.isNullOrBlank() || cancelled() || !current(app).enabled || remaining() <= 0) {
                     val failure = if (remaining() <= 0) timeout() else
-                        S1Rewrite.Attempt(issue = remote.failure ?: "Vulkan returned no usable text.")
+                        S1Rewrite.Attempt(issue = remote.failure ?: "$engine returned no usable text.")
                     release()
                     return@submit failure
                 }

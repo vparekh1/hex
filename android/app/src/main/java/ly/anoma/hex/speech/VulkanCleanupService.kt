@@ -17,12 +17,38 @@ private const val PROGRESS = 1
 
 /** The driver lives in a private process. Only a local cache directory and fixed diagnostic
  * labels are used. No path from the caller is ever passed to native code. */
-internal class VulkanCleanupService : Service() {
+internal open class VulkanCleanupService : Service() {
     companion object {
         private val inference = Executors.newSingleThreadExecutor { task ->
             Thread(null, task, "hex-s1-vulkan", 8L * 1024 * 1024)
         }
+        private var configured: S1Engine? = null
         private var probeMode: Boolean? = null // inference thread only
+    }
+
+    private val npu get() = this is HexagonCleanupService
+
+    // Only DSP code from our signed APK. Replace the cached copy on each
+    // model load so an app update or eviction cannot leave stale instructions.
+    private fun dspDirectory(): ByteArray {
+        val dir = File(codeCacheDir, "s1-htp")
+        check(dir.isDirectory || dir.mkdirs())
+        val name = "libggml-htp-v81.so"
+        val tmp = File.createTempFile("dsp", ".tmp", dir)
+        try {
+            tmp.outputStream().use { out ->
+                check(tmp.setReadOnly())
+                assets.open("s1-htp/$name.bin").use { it.copyTo(out) }
+            }
+            check(tmp.renameTo(File(dir, name)))
+        } finally { if (tmp.exists()) tmp.delete() }
+        return dir.absolutePath.encodeToByteArray()
+    }
+
+    private fun releaseModel() {
+        if (configured != null) S1Native.release()
+        configured = null
+        probeMode = null
     }
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -32,6 +58,11 @@ internal class VulkanCleanupService : Service() {
             val id = msg.what
             val reply = msg.replyTo ?: return@Handler true
             val input = msg.data.getByteArray("prompt")
+            val engine = when {
+                npu -> S1Engine.Hexagon
+                msg.data.getBoolean("draft") -> S1Engine.Draft
+                else -> S1Engine.Vulkan
+            }
             val prepare = msg.data.getBoolean("prepare")
             val probe = msg.data.getBoolean("probe")
             val deadline = msg.data.getLong("deadline")
@@ -57,10 +88,17 @@ internal class VulkanCleanupService : Service() {
                 var output: ByteArray? = null
                 try {
                     fun remaining() = deadline - SystemClock.elapsedRealtime()
-                    if (remaining() <= 0) failure = "Deadline expired before GPU startup"
+                    if (remaining() <= 0) failure = "Deadline expired before startup"
                     else if (!S1Model.installed(this)) failure = "S1-mini model file is missing"
                     else {
-                        if (probeMode != probe || (probe && input == null)) {
+                        if (engine != configured) {
+                            releaseModel()
+                            if (probe) respond(true, "Loading ${engine.label}")
+                            val dir = if (npu) dspDirectory() else null
+                            check(S1Native.setup(4, engine != S1Engine.Vulkan, dir))
+                            configured = engine
+                        }
+                        if (!npu && (probeMode != probe || (probe && input == null))) {
                             if (probe) respond(true, "Loading the Vulkan library")
                             val path = runCatching {
                                 val dir = File(codeCacheDir, "s1-vk-1.3.0-v1-${Build.FINGERPRINT.hashCode()}")
@@ -72,27 +110,30 @@ internal class VulkanCleanupService : Service() {
                         // Report only fixed stage names and counters, including for
                         // normal requests. This never enables probe-only disk writes.
                         running.set(true)
-                        main.postDelayed(monitor, if (probe) 0L else 1000L)
+                        if (!npu) main.postDelayed(monitor, if (probe) 0L else 1000L)
                         if (!S1Native.load(S1Model.file(this).absolutePath.encodeToByteArray())) {
-                            failure = "GPU startup failed. " + S1Native.vulkanStatus()
+                            failure = if (npu) "Could not open a Hexagon v81 session on this firmware."
+                                else "GPU startup failed. " + S1Native.vulkanStatus()
                         } else if (remaining() <= 0) failure = "Deadline expired while loading S1-mini"
                         else if (input == null) output = byteArrayOf(1)
                         else {
                             val cap = if (probe) VulkanCheck.BUDGET_MS else 12_000L
                             output = S1Native.run(input, remaining().coerceIn(1L, cap).toInt(), prepare)
-                            if (output == null) failure = "GPU returned no result. " + S1Native.vulkanStatus()
+                            if (output == null) failure = if (npu) "NPU returned no result."
+                                else "GPU returned no result. " + S1Native.vulkanStatus()
                         }
                     }
                 } catch (_: LinkageError) {
-                    failure = "Android could not load the Vulkan library or its entry points"
+                    failure = if (npu) "Qualcomm FastRPC or the NPU library is unavailable."
+                        else "Android could not load the Vulkan library or its entry points"
                 } catch (_: OutOfMemoryError) {
-                    failure = "The GPU service ran out of memory"
+                    failure = "The accelerator service ran out of memory"
                 } catch (e: Exception) {
-                    failure = "GPU service error (${e.javaClass.simpleName})"
+                    failure = "Accelerator service error (${e.javaClass.simpleName})"
                 } finally {
                     running.set(false)
                     main.removeCallbacks(monitor)
-                    val note = failure ?: if (probe) runCatching { S1Native.vulkanStatus() }.getOrNull() else null
+                    val note = failure ?: if (probe && !npu) runCatching { S1Native.vulkanStatus() }.getOrNull() else null
                     respond(false, note, output)
                 }
             }
@@ -103,13 +144,15 @@ internal class VulkanCleanupService : Service() {
     override fun onBind(intent: Intent): IBinder = inbox.binder
 
     override fun onDestroy() {
-        inference.execute { runCatching { S1Native.release() } }
+        inference.execute { runCatching { releaseModel() } }
         super.onDestroy()
     }
 }
 
+internal class HexagonCleanupService : VulkanCleanupService()
+
 /** Used serially on the cleanup worker. Main-thread callbacks only deliver replies. */
-internal class VulkanConnection(private val app: Context) : ServiceConnection {
+internal class AcceleratorConnection(private val app: Context, val engine: S1Engine) : ServiceConnection {
     private val connected = CompletableFuture<Messenger>()
     private var bound = false
     private var sequence = 0
@@ -117,7 +160,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
     @Volatile private var pending: CompletableFuture<ByteArray?>? = null
     @Volatile var failure: String? = null
         private set
-    @Volatile var stage = "Connecting to GPU service"
+    @Volatile var stage = "Connecting to ${engine.label} service"
         private set
 
     override fun onServiceConnected(name: ComponentName, binder: IBinder) {
@@ -141,7 +184,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
                 progress: ((String) -> Unit)? = null, cancelled: () -> Boolean): ByteArray? {
         failure = null
         fun fail(note: String): ByteArray? { failure = note; return null }
-        fun lost() = fail("GPU service disconnected. Last stage: $stage")
+        fun lost() = fail("${engine.label} service disconnected. Last stage: $stage")
         fun expired() = fail("Time limit reached. Last stage: $stage")
         if (dead) return lost()
         if (timeout <= 0) return expired()
@@ -151,8 +194,9 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
         pending = result
         try {
             if (!bound) {
-                bound = app.bindService(Intent(app, VulkanCleanupService::class.java), this, Context.BIND_AUTO_CREATE)
-                if (!bound) return fail("Android refused the GPU service connection")
+                bound = app.bindService(Intent(app,
+                    if (engine == S1Engine.Hexagon) HexagonCleanupService::class.java else VulkanCleanupService::class.java), this, Context.BIND_AUTO_CREATE)
+                if (!bound) return fail("Android refused the ${engine.label} service connection")
             }
             val remote = connected.get(minOf(5000L, timeout), TimeUnit.MILLISECONDS)
             if (dead) return lost()
@@ -170,7 +214,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
                         if (note != null) { stage = note; progress?.invoke(note) }
                     } else {
                         val bytes = msg.data.getByteArray("result")
-                        if (bytes == null) failure = note ?: "GPU service returned an empty reply"
+                        if (bytes == null) failure = note ?: "${engine.label} service returned an empty reply"
                         else if (note != null) stage = note
                         result.complete(bytes)
                     }
@@ -183,6 +227,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
                     putByteArray("prompt", prompt)
                     putLong("deadline", deadline)
                     putBoolean("prepare", prepare)
+                    putBoolean("draft", engine == S1Engine.Draft)
                     putBoolean("probe", progress != null)
                 }
             })
@@ -196,13 +241,13 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
             }
             if (dead) return lost()
         } catch (_: TimeoutException) {
-            return fail("GPU service did not connect within 5 seconds")
+            return fail("${engine.label} service did not connect within 5 seconds")
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return fail("GPU request interrupted")
         } catch (e: Exception) {
             if (dead) return lost()
-            return fail("GPU service connection failed (${e.javaClass.simpleName})")
+            return fail("${engine.label} service connection failed (${e.javaClass.simpleName})")
         } finally {
             pending = null
         }

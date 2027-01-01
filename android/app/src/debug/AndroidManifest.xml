@@ -3,6 +3,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <application>
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <service android:name="ly.anoma.hex.speech.HexagonCleanupService"
+            android:exported="false" android:process=":s1_htp" />
         <service android:name=".updates.DevPlusUpdateJob" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <provider android:name=".updates.DevPlusApkProvider" android:authorities="${applicationId}.updates"

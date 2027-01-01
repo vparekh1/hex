@@ -29,7 +29,7 @@ internal class StreamingPcm(private val streaming: Boolean, private val rate: In
         val end = when {
             // Give English cleanup a head start at sentence breaks. Never force
             // an earlier cut through continuous speech just to reduce latency.
-            earlyPauses && size >= 8 * rate && quiet >= rate * 3 / 5 -> size - rate * 3 / 10
+            earlyPauses && size >= 5 * rate && quiet >= rate * 12 / 25 -> size - rate * 6 / 25
             size >= 24 * rate && quiet >= rate * 2 / 5 -> size - rate / 5
             size >= 31 * rate -> split.takeIf { it > 0 } ?: 30 * rate
             else -> return
