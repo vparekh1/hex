@@ -25,6 +25,9 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var autoCapitalize: Boolean
         get() = prefs.getBoolean("autoCapitalize", true)
         set(value) { prefs.edit().putBoolean("autoCapitalize", value).apply() }
+    var smartContext: Boolean
+        get() = prefs.getBoolean("smartContext", false)
+        set(value) { prefs.edit().putBoolean("smartContext", value).apply() }
     var autocorrect: Boolean
         get() = prefs.getBoolean("autocorrect", true)
         set(value) { prefs.edit().putBoolean("autocorrect", value).apply() }

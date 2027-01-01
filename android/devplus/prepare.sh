@@ -17,8 +17,14 @@ for name in runtime.json tokenizer.json cleanup_tagger_v3.int8.onnx; do
 done
 echo "Anomaly Hex CleanupTagger v3.1, jhu-clsp/ettin-encoder-32m, Apache-2.0. Source $url" > "$assets/NOTICE"
 cp /usr/share/common-licenses/Apache-2.0 "$assets/LICENSE"
+url=https://github.com/anomalyco/hex/releases/download/ios-typing-lm-v1/HexTypingLM-38M-v1-fp16.zip
+curl --fail --location --retry 3 --silent --show-error "$url" -o "$bundle"
+python3 ../app/src/main/cpp/typing/pack-typing.py "$bundle" "$debug/assets/typing-lm"
 
 bin="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+"$bin/aarch64-linux-android31-clang++" -O3 -std=c++17 -shared -fPIC -fvisibility=hidden -static-libstdc++ \
+    -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 ../app/src/main/cpp/typing/typing.cpp -o "$libs/libhextyping.so"
+"$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhextyping.so" -P ../app/src/main/cpp/check-imports.cmake
 export CC_aarch64_linux_android="$bin/aarch64-linux-android31-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"

@@ -9,6 +9,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import ly.anoma.hex.typing.KeyGrid
 import ly.anoma.hex.typing.SwipeReader
+import ly.anoma.hex.typing.TypingScores
 import kotlin.math.hypot
 
 /** Keyboard › Swipe typing's text rules, as Gboard places a glided word (black box, Pixel 8 emulator, API 36) and
@@ -184,15 +185,18 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
 
     fun next() { generation++; last = 0L }
 
-    fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?, show: (List<String>) -> Unit) {
+    fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?,
+                 context: () -> TypingScores?, show: (List<String>) -> Unit) {
         val now = SystemClock.uptimeMillis()
         if (inFlight || stroke.count < 3 || now - last < INTERVAL_MS) return
         inFlight = true; last = now
         val n = stroke.count
         val xs = stroke.xs.copyOf(n); val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)
         val generation = generation
+        val scores = context()
         worker.execute {
-            val words = reader.ranked(reader.decode(xs, ys, ts, n, grid, previous, 3).candidates)
+            val result = reader.decode(xs, ys, ts, n, grid, previous, if (scores == null) 3 else 8)
+            val words = reader.ranked(result.candidates, previous, scores).take(3)
             post(Runnable { inFlight = false; if (generation == this.generation) show(words) })
         }
     }

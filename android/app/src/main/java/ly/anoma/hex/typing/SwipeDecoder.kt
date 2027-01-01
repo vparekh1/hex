@@ -640,7 +640,8 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
      * the model's lowercase list holds names ("kent", "ut") a loose swipe of a common word could read as, and they
      * would go in capitalised mid-sentence. Common ones ("john", "york") and your own words cost nothing more, and nor
      * does any in English, whose model holds SCOWL's names at their own counts (benchmark/typing/README.md › Swipe typing). */
-    fun ranked(candidates: List<SwipeDecoder.Candidate>): List<String> {
+    @JvmOverloads
+    fun ranked(candidates: List<SwipeDecoder.Candidate>, previous: String? = null, scores: TypingScores? = null): List<String> {
         fun rareName(text: String): Boolean {
             // German's capitals list marks its nouns, not names, and English's names are words at their own counts.
             if (model.language == "de" || model.language == "en") return false
@@ -649,9 +650,9 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
             val i = model.index(text)
             return i < 0 || model.unigramCost(i) > COMMON_NAME_COST
         }
-        return candidates.withIndex().sortedWith(compareBy<IndexedValue<SwipeDecoder.Candidate>> {
-            it.value.cost + if (rareName(it.value.text)) NAME_COST else 0.0
-        }.thenBy { it.index }).map { it.value.text }
+        val ranked = candidates.map { it.text to (it.cost + if (rareName(it.text)) NAME_COST else 0.0) }.sortedBy { it.second }
+        return if (scores == null) ranked.map { it.first }
+            else NeuralRanking.swipe(scores, model, previous, spatial.personal, ranked)
     }
 
     companion object {

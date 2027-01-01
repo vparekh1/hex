@@ -8,6 +8,16 @@ On your Linux computer, use GitHub CLI, keytool, OpenSSL and GNU coreutils. Run 
 
 The signing runner checks the Android package and certificate. The first successful signed build pins the certificate SHA-256 in hex-builds/hex-dev-plus-latest.json. A missing secret, a different certificate or a stale version code prevents publishing a replacement. Re-run the script with the original local backup if the secret needs restoring. Install the final Hex-Dev-Plus.apk artifact. The intermediate candidate.bin and local Gradle builds use temporary keys.
 
+## Try smart context autocorrect
+
+Turn on **Settings → Labs → Keyboard → Smart context autocorrect** and leave autocorrect on. This experiment is off by default. It applies to taps and swipes in ordinary text and message fields. It does not change dictation cleanup. Passwords, email addresses, URLs, fields that disallow suggestions or learning and layouts without a typing model are excluded.
+
+The Dev Plus build bundles about 72 MiB from the [iPhone HexTypingLM 38M release](https://github.com/anomalyco/hex/releases/tag/ios-typing-lm-v1). Preparation verifies the archive SHA-256 before packing the FP16 tensors and byte-level tokenizer. The model runs locally. No input is written to disk or sent to a server by the neural scorer. It looks at up to 96 characters from this line, keeping the last 31 tokens plus the start token. The worker drops context when you change fields or hide the keyboard.
+
+The ARM64 path targets the Find X9 Ultra's CPU with NEON, FP32 accumulation and four-position batches for the initial context. It reuses attention keys and values only for the matching token prefix. Only the last position needs a vocabulary projection. This leaves the GPU available for Qwen. If a prediction is late, absent or for different text, Hex uses its ordinary decoder. The model reranks plausible words from the touch and swipe decoders. It doesn't generate arbitrary rewrites or revise the preceding word with right-hand context.
+
+To compare on your phone, use the same layout and autocorrect settings in both runs. Alternate the switch off and on. Try tapping “The dog wagged its rail” with the R near T, then with R centered. Check ordinary names, custom words, gesture previews and backspace undo. Test both a newly opened keyboard and one that has been in use for several sentences. Device speed and correction rates require a phone benchmark.
+
 ## Choose a cleanup mode
 
 In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and tap **Keyboard cleanup**. You can also choose **Cleanup mode** from the keyboard menu. The keyboard shortcut turns on cleanup. Select English and a style other than Verbatim. Only English keyboard dictation uses the added models. Verbatim, translation, other languages and non-keyboard recording retain their existing behavior.
@@ -31,7 +41,7 @@ A failed check keeps CPU selected. A runtime GPU disconnect or empty result fall
 
 ## Build
 
-On Ubuntu with JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1 Ninja, patch and stable Rust, run these commands from the repository root.
+On Ubuntu with Python 3, JDK 21, Android SDK 36, NDK 27.2.12479018, CMake 3.22.1 Ninja, patch and stable Rust, run these commands from the repository root.
 
 ```sh
 rustup target add aarch64-linux-android
@@ -49,6 +59,17 @@ For a Linux JVM smoke test after extracting the model, run from android/devplus 
 ```sh
 cargo build --release --locked
 java smoke/DevPlusCleanup.java "$PWD/target/release/libhexcleanup.so" "$PWD/../app/src/debug/assets/cleanup-v3"
+```
+
+To run the optional real-weight typing test on Linux x86-64 after preparation, run from the repository root with JDK 21 and GCC 13 or newer. The test checks incremental inference against a fresh context, edits, the full window, and tap and swipe decisions.
+
+```sh
+cd android
+g++ -O3 -march=native -std=c++17 -shared -fPIC -fvisibility=hidden \
+    -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/typing/typing.cpp \
+    -o "$PWD/devplus/target/libhextyping.so"
+JAVA_TOOL_OPTIONS="-Dhex.typing.library=$PWD/devplus/target/libhextyping.so" \
+    bash gradlew --no-daemon :app:testDebugUnitTest --tests '*DevPlusContextTest' --rerun-tasks
 ```
 
 ## Measure cleanup on the Find X9 Ultra

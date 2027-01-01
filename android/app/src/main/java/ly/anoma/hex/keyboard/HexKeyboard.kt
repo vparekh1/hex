@@ -66,9 +66,11 @@ import ly.anoma.hex.typing.AdaptiveTouchStore
 import ly.anoma.hex.typing.FastTaps
 import ly.anoma.hex.typing.ImportedWords
 import ly.anoma.hex.typing.PersonalDictionary
+import ly.anoma.hex.typing.NeuralContext
 import ly.anoma.hex.typing.PersonalWords
 import ly.anoma.hex.typing.SpatialDecoder
 import ly.anoma.hex.typing.TypingModel
+import ly.anoma.hex.typing.TypingNetwork
 import ly.anoma.hex.typing.TypingPreferences
 import ly.anoma.hex.updates.Updates
 
@@ -159,11 +161,12 @@ class HexKeyboard : InputMethodService() {
             words.execute { added.clear() }
         }
     }
+    private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(assets) } else null
     internal val engine by lazy {
         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
             readPersonal = { PersonalWords.read(contentResolver, it, if (feedback.importedWords) ImportedWords.read(this) else emptyList()) },
-            background = words,
+            background = words, neural = neural,
             emoji = EmojiWords(assets, words),
             learned = { if (preferences.learnFixes) fixes.record(it) },
             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
@@ -174,6 +177,7 @@ class HexKeyboard : InputMethodService() {
     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "smartContext" || key == "autocorrect") neural?.clear()
         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
         if (key == TypingPreferences.NUMBER_ROW) engine.numberRowChanged()
@@ -941,9 +945,10 @@ class HexKeyboard : InputMethodService() {
     // (Android 14+ delivers TRIM_MEMORY_UI_HIDDEN and TRIM_MEMORY_BACKGROUND rather than RUNNING_*).
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) SpeechModel.releaseSoon()
+        if (level >= TRIM_MEMORY_RUNNING_LOW) { neural?.clear(); SpeechModel.releaseSoon() }
     }
     override fun onDestroy() {
+        neural?.close()
         dropKept()
         // Another keyboard was picked: the next switch to Hex goes back to it (Voice bar from the keyboard switcher).
         if (feedback.staysOnHex && !VoiceOnly.isPicked(this)) feedback.staysOnHex = false

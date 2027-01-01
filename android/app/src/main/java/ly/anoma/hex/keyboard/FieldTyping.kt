@@ -18,6 +18,13 @@ import android.view.inputmethod.EditorInfo
  * incognito tab), so such a field types as usual and keeps no such memory. */
 internal data class FieldTyping(val secure: Boolean, val words: Boolean, val corrects: Boolean, val learns: Boolean,
                                  val keyEvents: Boolean, val exact: Boolean = false) {
+    /** Restrict neural context to ordinary prose in fields that also allow learning. */
+    fun allowsContext(type: Int) = corrects && learns && when (type and InputType.TYPE_MASK_VARIATION) {
+        InputType.TYPE_TEXT_VARIATION_NORMAL, InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE,
+        InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE -> true
+        else -> false
+    }
+
     companion object {
         fun of(inputType: Int, imeOptions: Int): FieldTyping {
             val kind = inputType and InputType.TYPE_MASK_CLASS

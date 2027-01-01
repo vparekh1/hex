@@ -1,0 +1,150 @@
+package ly.anoma.hex.typing
+
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import java.io.File
+import java.nio.channels.FileChannel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import ly.anoma.hex.keyboard.FieldTyping
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+
+class DevPlusContextTest {
+    private val model = TypingModel.file(File("src/main/assets/typing/en.hextm"), "en")
+    private val decoder = SpatialDecoder(model)
+    private val assets = File("src/debug/assets/typing-lm")
+    private val grid = KeyGrid(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").flatMapIndexed { row, letters ->
+        letters.mapIndexed { i, c -> c to KeyPoint(40.0 * i + 20.0 * row, 56.0 * row) }
+    }.toMap(), 40.0, 56.0)
+
+    private fun rail(offset: Double, scores: TypingScores?): String? {
+        val taps = "rail".map {
+            val p = grid.centres.getValue(it)
+            decoder.score(grid, p.x + if (it == 'r') offset else 0.0, p.y)
+        }
+        return decoder.decide("rail", taps, model.context("its"), false, context = scores).replace
+    }
+
+    @Test fun realWordNeedsBothTouchAndContext() {
+        val scores = TypingScores { word, _ -> when (word) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
+        assertNull(rail(19.0, null))
+        assertNull(rail(0.0, scores))
+        assertEquals("tail", rail(19.0, scores))
+        assertNull(rail(19.0, TypingScores { word, _ -> if (word == "tail") 3.0 else 5.9 }))
+        decoder.personal = PersonalWords(model, listOf("rail"), emptyMap())
+        assertNull(rail(19.0, scores))
+    }
+
+    @Test fun lateScoreReachesSpaceAfterTheStripHasReadTheTaps() {
+        val word = TypingWord(decoder, spatial = true)
+        var row: TypingScores? = null
+        word.reset("The dog wagged its ")
+        word.contextScores = { before -> row?.takeIf { before == "The dog wagged its " } }
+        for (c in "rail") {
+            val p = grid.centres.getValue(c)
+            word.letter(c.toString(), p.x + if (c == 'r') 19.0 else 0.0, p.y, grid)
+        }
+        word.suggestions()
+        row = TypingScores { text, _ -> when (text) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
+        assertEquals("tail", word.finish()?.replacement)
+    }
+
+    @Test fun misspellingRetainsTheBestDictionaryReadingAsAnAnchor() {
+        val options = mutableListOf(SpatialDecoder.Reading("tail", 10.0, 0), SpatialDecoder.Reading("rail", 11.0, 0))
+        val scores = TypingScores { word, _ -> if (word == "rail") 1.0 else 15.0 }
+        NeuralRanking.taps(scores, model, -1, "taikx", false, null, options, 1.5)
+        assertEquals(10.0, options[0].cost, 0.0)
+        assertTrue(options[1].cost < options[0].cost)
+    }
+
+    @Test fun swipeBoostIsBoundedAndRespectsOwnWords() {
+        val scores = TypingScores { word, _ -> if (word == "there") 0.01 else 17.0 }
+        fun swipe(gap: Double) = decoder.swipe.ranked(listOf(SwipeDecoder.Candidate("their", 1.0),
+            SwipeDecoder.Candidate("there", 1.0 + gap)), "over", scores).first()
+        assertEquals("there", swipe(0.1))
+        assertEquals("their", swipe(6.0))
+        decoder.personal = PersonalWords(model, listOf("their"), emptyMap())
+        assertEquals("their", swipe(0.1))
+    }
+
+    @Test fun acceptsOnlyOrdinaryProse() {
+        fun allowed(type: Int, options: Int = 0) = FieldTyping.of(type, options).allowsContext(type)
+        val text = InputType.TYPE_CLASS_TEXT
+        assertTrue(allowed(text))
+        assertTrue(allowed(text or InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE))
+        assertFalse(allowed(text, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING))
+        assertFalse(allowed(InputType.TYPE_NULL))
+        assertFalse(allowed(InputType.TYPE_CLASS_NUMBER))
+        for (flag in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_URI, InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE))
+            assertFalse(allowed(text or flag))
+    }
+
+    @Test fun newFieldCannotReuseEvenIdenticalInFlightText() {
+        val loads = AtomicInteger()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val context = NeuralContext {
+            val generation = loads.incrementAndGet()
+            NeuralContext.Predictor {
+                started.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                TypingScores { _, _ -> generation.toDouble() }
+            }
+        }
+        try {
+            context.prefetch("line ")
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            context.clear()
+            context.prefetch("previous\nline ")
+            assertNull(context.lookup("line"))
+            release.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (context.lookup("line") == null && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(2.0, context.lookup("line")?.cost("test", 0.0))
+            assertNull(context.lookup("other"))
+            context.clear()
+            assertNull(context.lookup("line"))
+        } finally { release.countDown(); context.close() }
+    }
+
+    @Test fun releasedTokenizer() {
+        assumeTrue(assets.isDirectory)
+        val tokenizer = TypingTokens(File(assets, "tokens.bin").inputStream())
+        assertArrayEquals(intArrayOf(0, 44, 2618, 328, 1010), tokenizer.encode("I want to go"))
+        assertArrayEquals(tokenizer.encode("I'm café"), tokenizer.encode("I’m cafe\u0301"))
+        assertEquals(32, tokenizer.encode("hello ".repeat(100)).size)
+        assertFalse(tokenizer.encode("<|end_of_text|>").drop(1).any { it < 4 })
+    }
+
+    /** Host JNI smoke test. The APK's ARM64 library cannot run in the build host's JVM. */
+    @Test fun releasedWeights() {
+        val library = System.getProperty("hex.typing.library")
+        assumeTrue(library != null)
+        System.load(library)
+        val tokens = TypingTokens(File(assets, "tokens.bin").inputStream())
+        val weights = File(assets, "weights.bin").inputStream().channel.use {
+            it.map(FileChannel.MapMode.READ_ONLY, 0, it.size())
+        }
+        val cached = TypingNetwork(weights, tokens)
+        for (key in listOf("I", "I want", "I want to", "I want to go", "I want", "The dog wagged its",
+            "I will meet you over", "They live with", "hello ".repeat(40))) {
+            val row = cached.predict(key)
+            val fresh = TypingNetwork(weights, tokens).predict(key)
+            for (word in listOf("the", "there", "their", "to", "tail", "rail")) {
+                assertEquals(fresh.cost(word, 0.0)!!, row.cost(word, 0.0)!!, 0.001)
+            }
+            if (key == "The dog wagged its") assertEquals("tail", rail(19.0, row))
+            if (key == "I will meet you over" || key == "They live with") {
+                val choices = listOf(SwipeDecoder.Candidate("their", 1.0), SwipeDecoder.Candidate("there", 1.1))
+                assertEquals(if (key.endsWith("over")) "there" else "their",
+                    decoder.swipe.ranked(choices, key.substringAfterLast(' '), row).first())
+            }
+        }
+    }
+
+}

@@ -62,6 +62,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     private var pointGrid: KeyGrid? = null
     // How fast each of [taps] came (FastTaps.fast), while Labs › Keyboard › Looser fast taps is on.
     private val speeds = ArrayList<Double>()
+    var contextScores: ((String) -> TypingScores?)? = null
+    private var lastScores: TypingScores? = null
     private var decision: SpatialDecoder.Decision? = null
     // The text before the word, the word before it (lowercase, null after punctuation) and
     // whether the word starts a sentence.
@@ -116,6 +118,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     fun reset(before: String = "") {
         token = ""; taps.clear(); drawn.clear(); points.clear(); loosening.clear(); speeds.clear(); personalized = false; decision = null; literalOnly = false
         physical = false; physicalFix = null
+        lastScores = null
         this.before = before
         previousText = previousWord(before).takeIf { it.isNotEmpty() }
         previous = model.context(previousText.orEmpty())
@@ -330,8 +333,12 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         }
         token = token.dropLast(1); decision = null
     }
-    private fun decision() = decision ?: guarded(decoder.decide(lookup(token.lowercase()), taps, previous, suggestSwearWords,
-        letterSpaces, shifted())).also { decision = it }
+    private fun decision(): SpatialDecoder.Decision {
+        val scores = contextScores?.invoke(before)
+        if (lastScores !== scores) { decision = null; lastScores = scores }
+        return decision ?: guarded(decoder.decide(lookup(token.lowercase()), taps, previous, suggestSwearWords,
+            letterSpaces, shifted(), scores)).also { decision = it }
+    }
     // The word's taps moved by one key, read on the drawn keys whether or not Adaptive touch reads [taps] on your own, made
     // only when the decoder asks; null while Whole word one key off is off or a tap's place on the keys isn't known.
     private fun shifted(): (() -> List<List<SpatialDecoder.Tap>>)? {
@@ -348,7 +355,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         val replace = personal.replace
         if (!personalized || replace == null || adaptive?.guards == false) return personal
         val typed = lookup(token.lowercase())
-        val own = decoder.decide(typed, drawn, previous, suggestSwearWords, letterSpaces, shifted()).replace
+        val own = decoder.decide(typed, drawn, previous, suggestSwearWords, letterSpaces, shifted(), lastScores).replace
         val kept = when {
             own == null -> null
             own.equals(replace, ignoreCase = true) -> replace

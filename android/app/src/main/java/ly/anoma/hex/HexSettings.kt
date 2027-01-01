@@ -760,6 +760,11 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Toggle(stringResource(R.string.shifted_words), stringResource(R.string.shifted_words_detail),
                                     shiftedWords) { typing.shiftedWords = it }
                                 Rule()
+                                if (BuildConfig.DEBUG) {
+                                    Toggle("Smart context autocorrect", "Use recent words on this line to rank tap corrections and swipes on device. Requires autocorrect.",
+                                        remember(revision) { typing.smartContext }, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
+                                    Rule()
+                                }
                                 // Labs › Keyboard › Adaptive touch: off, the keys read the drawn centres and learn nothing;
                                 // what was learned stays on the phone until Reset touch learning or Delete what Hex learned.
                                 Toggle(stringResource(R.string.adaptive_touch), stringResource(R.string.adaptive_touch_detail),
