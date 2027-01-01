@@ -28,6 +28,62 @@ class DevPlusContextTest {
         return decoder.decide("rail", taps, model.context("its"), false, context = scores).replace
     }
 
+    private fun tap(before: String, text: String) = TypingWord(decoder, spatial = true).also { word ->
+        word.reset(before)
+        for (letter in text) {
+            val point = grid.centres.getValue(letter)
+            word.letter(letter.toString(), point.x, point.y, grid)
+        }
+    }
+
+    @Test fun tapStripCanSuggestALosingReadingWithoutChangingSpaceOrNextWords() {
+        val word = tap("The dog wagged its ", "rail")
+        val next = word.predictions("The dog wagged its rail ")
+        assertNull(word.replacement())
+        val scores = TypingScores { spelling, _ -> if (spelling == "tail") 1.0 else 12.0 }
+        val slots = word.strip(ranking = scores)
+        assertEquals(3, slots.map { it.text.lowercase() }.distinct().size)
+        assertEquals(Suggestion("tail", Suggestion.Kind.Word), Suggestion.place(slots)[1])
+        assertTrue(slots.none { it.kind == Suggestion.Kind.Next })
+        assertNull(word.replacement())
+        assertEquals(next, word.predictions("The dog wagged its rail "))
+    }
+
+    @Test fun tapStripKeepsActualFixEvenWhenAnotherReadingScoresHigher() {
+        val word = tap("", "jrllo")
+        val scores = TypingScores { spelling, _ -> if (spelling == "hello") 15.0 else 1.0 }
+        val slots = word.strip(ranking = scores)
+        assertEquals(Suggestion("hello", Suggestion.Kind.Fix), Suggestion.place(slots)[1])
+        assertEquals("hello", word.finish()?.replacement)
+    }
+
+    @Test fun swipeAlternativesAreDistinctAndKeepPersonalReadings() {
+        val scores = TypingScores { word, _ -> when (word) {
+            "really" -> 1.0
+            "ready" -> 2.0
+            "rally" -> 3.0
+            else -> null
+        } }
+        val pool = listOf("rally", "Tammy", "ready", "really", "Really")
+        assertEquals(listOf("really", "ready", "rally"),
+            NeuralRanking.alternatives(scores, model, pool) { false })
+        assertEquals(listOf("really", "Tammy", "ready"),
+            NeuralRanking.alternatives(scores, model, pool) { it == "Tammy" })
+    }
+
+    @Test fun firstWordScoresAreOnlyUsedByTheStrip() {
+        val context = NeuralContext { NeuralContext.Predictor { TypingScores { _, _ -> 2.0 } } }
+        try {
+            context.forLanguage("en").prefetch("previous line\n", alternatives = true)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (context.lookup("", alternatives = true) == null && System.nanoTime() < deadline) Thread.sleep(5)
+            assertNotNull(context.lookup("", alternatives = true))
+            assertNull(context.lookup(""))
+            context.clear()
+            assertNull(context.lookup("", alternatives = true))
+        } finally { context.close() }
+    }
+
     @Test fun realWordNeedsBothTouchAndContext() {
         val scores = TypingScores { word, _ -> when (word) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
         assertNull(rail(19.0, null))
@@ -214,6 +270,12 @@ class DevPlusContextTest {
         // Replay an ambiguous gesture on an English QWERTY grid. A much
         // clearer path for the name must continue to win in the same context.
         val sentence = "It seems like it’s not"
+        val strip = tap("$sentence ", "really").strip(ranking = cached.predict(sentence))
+        assertEquals(3, strip.size)
+        assertTrue(strip.toString(), strip.any { it.text == "ready" })
+        val dog = tap("The dog wagged its ", "rail")
+        assertEquals("tail", dog.strip(ranking = cached.predict("The dog wagged its")).first().text)
+        assertNotNull(cached.predict("").cost("hello", 0.0))
         decoder.swipe.prepare(false)
         for (mix in listOf(0.8, 1.0)) {
             val xs = doubleArrayOf(3 + mix, 2 - mix, 0.5, 8.5 - mix, 5.0).map { it * 40 }.toDoubleArray()

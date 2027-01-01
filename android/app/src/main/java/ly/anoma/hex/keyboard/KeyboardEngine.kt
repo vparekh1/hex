@@ -22,6 +22,7 @@ import ly.anoma.hex.typing.KeyPoint
 import ly.anoma.hex.typing.LearnedWords
 import ly.anoma.hex.typing.PendingKeep
 import ly.anoma.hex.typing.NeuralContext
+import ly.anoma.hex.typing.NeuralRanking
 import ly.anoma.hex.typing.PersonalWords
 import ly.anoma.hex.typing.SmartQuotes
 import ly.anoma.hex.typing.SpatialDecoder
@@ -588,10 +589,17 @@ internal class KeyboardEngine(
             val fixes = feedback.autocorrect
             pendingChip = Runnable {
                 pendingChip = null
-                if (word === w && w.token == token) showWord(token, Suggestion.withEmoji(w.strip(fixes, nearWords = true).map {
-                    if (it.kind == Suggestion.Kind.Fix && feedback.blocked(w.decoder.model.language, token, it.text))
+                if (word !== w || w.token != token) return@Runnable
+                val model = w.decoder.model
+                val scores = if (model.language == "en") contextModel()?.lookup(w.before, alternatives = true) else null
+                val slots = w.strip(fixes, nearWords = true, ranking = scores).map {
+                    if (it.kind == Suggestion.Kind.Fix && feedback.blocked(model.language, token, it.text))
                         Suggestion(it.text, Suggestion.Kind.Word) else it
-                }.map(::shown), emojiFor(w)), typed)
+                }.map(::shown)
+                // A complete ranked strip uses all three slots. SteadyStrip would
+                // otherwise put the literal back and displace the third reading.
+                if (scores != null && slots.size == Suggestion.SLOTS) showStrip(slots)
+                else showWord(token, Suggestion.withEmoji(slots, emojiFor(w)), typed)
             }.also { main?.postDelayed(it, CHIP_PAUSE_MS) ?: it.run() }
             return
         }
@@ -730,7 +738,7 @@ internal class KeyboardEngine(
             val b = takeHeldSpace(before())
             prefix = b.takeLast(40); w.reset(b)
             if (!w.startsWord(b) || !canEndWord()) { type(text); return }
-            contextModel()?.prefetch(b)
+            contextModel()?.prefetch(b, alternatives = true)
         }
         clearSpaces()
         if (w.token.length >= TypingWord.MAX_LENGTH) { type(text); return }
@@ -768,6 +776,7 @@ internal class KeyboardEngine(
         if (w.token.isEmpty()) {
             b = takeHeldSpace(b)
             prefix = b.takeLast(40); w.reset(b)
+            contextModel()?.prefetch(b, alternatives = true)
         }
         clearSpaces()
         // Longer than the word the keys read: the letter goes in as text, and the word in progress is left as typed.
@@ -1392,7 +1401,7 @@ internal class KeyboardEngine(
         swiping = true
         showStrip(emptyList())
         val b = before()
-        contextModel()?.prefetch(b)
+        contextModel()?.prefetch(b, alternatives = true)
         val previous = TypingWord.previousWord(if (SwipeText.needsSpace(b)) "$b " else b).takeIf { it.isNotEmpty() }
         // A separate reader keeps contact candidates out of ordinary swipes,
         // tap corrections, other fields and asynchronous previews of later gestures.
@@ -1477,7 +1486,16 @@ internal class KeyboardEngine(
         fun phrase(reading: String) = w.decoder.personal?.shortcut(
             if (capital) reading.replaceFirstChar { it.uppercase(java.util.Locale.ROOT) } else reading)
         phrase(readings.first())?.let(out::add)
-        for (r in readings.drop(1)) {
+        val model = w.decoder.model
+        val scores = if (model.language == "en") contextModel()?.lookup(beforeText, alternatives = true) else null
+        val choices = readings.drop(1)
+        val alternatives = if (scores == null) choices else {
+            val contacts = contactNames(beforeText)
+            NeuralRanking.alternatives(scores, model, choices.filterNot { it.equals(readings.first(), ignoreCase = true) }) {
+                phrase(it) != null || w.decoder.personal?.owns(it) == true || SwipeContacts.key(it) in contacts
+            }
+        }
+        for (r in alternatives) {
             val item = phrase(r) ?: swipeCased(r, capital, beforeText)
             if (out.none { it == item }) out.add(item)
             if (out.size == 3) break

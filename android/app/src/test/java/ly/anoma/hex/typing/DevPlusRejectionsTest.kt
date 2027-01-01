@@ -1,0 +1,83 @@
+package ly.anoma.hex.typing
+
+import android.content.SharedPreferences
+import java.lang.reflect.Proxy
+import java.util.concurrent.Executor
+import javax.crypto.KeyGenerator
+import org.junit.Assert.*
+import org.junit.Test
+
+class DevPlusRejectionsTest {
+    private val data = mutableMapOf<String, Any>()
+    private val secret = KeyGenerator.getInstance("AES").generateKey()
+    private val editor = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences.Editor::class.java)) { proxy, method, args ->
+        when (method.name) {
+            "putBoolean", "putInt", "putString" -> { data[args[0] as String] = args[1]; proxy }
+            "remove" -> { data.remove(args[0]); proxy }
+            "apply" -> null
+            else -> error(method.name)
+        }
+    } as SharedPreferences.Editor
+    private val prefs = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SharedPreferences::class.java)) { _, method, args ->
+        when (method.name) {
+            "getBoolean", "getInt" -> data[args[0]] ?: args[1]
+            "getAll" -> data.toMap()
+            "edit" -> editor
+            else -> error(method.name)
+        }
+    } as SharedPreferences
+    private val store = RejectedCorrections(prefs, Executor { it.run() }) { secret }
+
+    @Test fun oldCountsAreVisibleAndRestorableWithoutAnySpellings() {
+        store.undo("en", "Jrllo", "Hello")
+        assertEquals(1, store.entries().single().count)
+        assertFalse(store.blocked("en", "jrllo", "hello"))
+        store.undo("en", "jrllo", "hello")
+        assertTrue(store.blocked("en", "jrllo", "hello"))
+        assertNull(store.entries().single().words)
+        store.restore(RejectedCorrections.id("en", "jrllo", "hello"))
+        assertTrue(store.entries().isEmpty())
+        assertFalse(store.blocked("en", "jrllo", "hello"))
+    }
+
+    @Test fun encryptedLabelsCanBeReviewedAndRestoredIndividually() {
+        store.saveWords = true
+        store.undo("en", "jrllo", "hello")
+        store.undo("en", "jrllo", "hello")
+        store.undo("en", "teh", "the")
+        assertFalse(data.toString().contains("jrllo"))
+        assertFalse(data.toString().contains("hello"))
+        val item = store.entries().single { it.count == 2 }
+        assertEquals("jrllo", item.words?.original)
+        assertEquals("hello", item.words?.replacement)
+        store.restore(item.id)
+        assertFalse(store.blocked("en", "jrllo", "hello"))
+        assertEquals("teh", store.entries().single().words?.original)
+        store.saveWords = false
+        assertNull(store.entries().single().words)
+        data["unrelated"] = 2
+        store.clear()
+        assertEquals(2, data["unrelated"])
+        assertTrue(store.entries().isEmpty())
+    }
+
+    @Test fun lateWriteCannotBringBackARestoredCorrection() {
+        var pending: Runnable? = null
+        val async = RejectedCorrections(prefs, Executor { pending = it }) { secret }
+        async.saveWords = true
+        async.undo("en", "cant", "can’t")
+        assertEquals(RejectedCorrections.id("en", "cant", "can't"), async.entries().single().id)
+        async.restore(async.entries().single().id)
+        pending!!.run()
+        assertTrue(async.entries().isEmpty())
+        assertEquals(1, data.size)
+    }
+
+    @Test fun unavailableKeyLeavesOnlyCounts() {
+        val unavailable = RejectedCorrections(prefs, Executor { it.run() }) { error("Key missing") }
+        unavailable.saveWords = true
+        unavailable.undo("en", "jrllo", "hello")
+        assertEquals(2, data.size)
+        assertNull(unavailable.entries().single().words)
+    }
+}

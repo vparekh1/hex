@@ -20,6 +20,8 @@ Hex verifies SHA-256, the exact app package and version, a higher version code a
 
 Turn on **Settings → Labs → Keyboard → Smart context autocorrect** and leave autocorrect on. This experiment is off by default. It applies to taps and swipes in ordinary text and message fields. It does not change dictation cleanup. Passwords, email addresses, URLs, fields that disallow suggestions or learning and layouts without a typing model are excluded.
 
+With smart context enabled, the English keyboard offers up to three alternatives for the **current word** after a swipe or a 100 ms pause in typing. The 38M model scores plausible matches using the text before that word. The strongest suggestion is in the center. A pending automatic correction keeps its place, and personal words, contact spellings and shortcuts stay protected. A full row of three takes precedence over the emoji slot. Tapping an alternative replaces the current word. Pressing Space keeps the usual correction rules and the next-word suggestions still use the word-pair dictionary.
+
 Choose **English swipe context** under Smart context autocorrect. Light, Balanced (default) and Strong give progressively more weight to recent words when the finger path is ambiguous. All three allow a highly likely word to overtake a rare reading that has no whole-word score. Personal words, tap correction and non-English layouts keep their existing behavior.
 
 **Swipe contact names** is optional and off by default under Smart context autocorrect. With Android Contacts permission, the English keyboard reads only structured given and family names on a background thread and holds an index in memory. It adds swipe candidates after person cues such as “call”, “I met” and “thanks,”. Swipe a given name and then its matching surname separately. Supported names use English letter paths, preserving accents and punctuation in the result. No contacts are copied into the personal dictionary or used to train a model. Turn the switch off to clear the index. You can also revoke Contacts in Android settings.
@@ -33,6 +35,12 @@ To measure on the Find X9 Ultra, enable **Smart context autocorrect** and tap **
 If a prediction is late, absent or for different text, Hex uses its ordinary decoder. The model reranks plausible words from taps and swipes. It doesn't generate arbitrary rewrites or revise the preceding word with right-hand context.
 
 To compare on your phone, use the same layout and autocorrect settings in both runs. Alternate the switch off and on. Try tapping “The dog wagged its rail” with the R near T, then with R centered. Check ordinary names, custom words, gesture previews and backspace undo. Test both a newly opened keyboard and one that has been in use for several sentences. Device speed and correction rates require a phone benchmark.
+
+## Review rejected autocorrections
+
+Open **Settings → Keyboard → Rejected corrections**. The list groups explicit autocorrection undos by language and spelling pair. One undo keeps the current spelling. Two stop that correction in future. **Restore** removes the count for that pair. **Restore all corrections** asks for confirmation. Neither changes the Android personal dictionary or touch learning.
+
+Enable **Save rejected spellings** on the review page to see both words for future undos. This is off by default. Hex stores only the count and a fingerprint by default. When enabled, the words, language and time of the latest rejection are encrypted on this device with an Android Keystore key. Turning it off removes the encrypted labels. Passwords and fields that forbid learning are excluded. Entries without a readable label still appear with their count. For an earlier English rejection, enter both spellings in the lookup fields to find and restore just that pair.
 
 ## Choose a cleanup mode
 

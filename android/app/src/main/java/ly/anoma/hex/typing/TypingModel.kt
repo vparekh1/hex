@@ -253,17 +253,18 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
         return if (r != 0L && length(a) == word.length) a else -1
     }
     // Common prefixes get reused on consecutive words. No corpus-sized heap trie.
-    private data class Prefix(val text: String, val swears: Boolean, val context: Int)
+    private data class Prefix(val text: String, val swears: Boolean, val context: Int, val limit: Int)
     private val prefixCache = object : LinkedHashMap<Prefix, IntArray>(96, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<Prefix, IntArray>?) = size > 96
     }
-    @Synchronized fun completions(prefix: String, swears: Boolean, previous: Int): IntArray {
-        val key = Prefix(prefix, swears, neverSuggest.restrictedContext(previous))
+    fun completions(prefix: String, swears: Boolean, previous: Int) = completions(prefix, swears, previous, 3)
+    @Synchronized fun completions(prefix: String, swears: Boolean, previous: Int, limit: Int): IntArray {
+        val key = Prefix(prefix, swears, neverSuggest.restrictedContext(previous), limit)
         return prefixCache.getOrPut(key) { rankCompletions(key) }
     }
     private fun rankCompletions(key: Prefix): IntArray {
         val r = range(key.text)
-        val best = IntArray(3) { -1 }
+        val best = IntArray(key.limit) { -1 }
         for (word in (r ushr 32).toInt() until r.toInt()) {
             if (neverSuggest.blocks(word, key.swears, key.context)) continue
             val f = frequencyCost(word)
@@ -277,6 +278,37 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
         val count = best.indexOf(-1)
         return if (count < 0) best else best.copyOf(count)
     }
+    /** Extra spellings for the English suggestion strip only. Match the prefix
+     * exactly, then allow up to two edits in the last four letters. Scan the
+     * mapped prefix range with one reusable edit-distance row, never the whole dictionary. */
+    fun nearby(typed: String, swears: Boolean, previous: Int): List<Int> {
+        if (typed.length !in 4..TypingWord.MAX_LENGTH) return emptyList()
+        val prefix = maxOf(2, typed.length - 4)
+        val r = range(typed.take(prefix))
+        val suffix = IntArray(typed.length - prefix) { code(typed[prefix + it]) }
+        val row = IntArray(suffix.size + 1)
+        val edits = if (typed.length >= 5) 2 else 1
+        val result = mutableListOf<Int>()
+        for (word in (r ushr 32).toInt() until r.toInt()) {
+            val size = length(word)
+            if (size !in typed.length - edits..typed.length + edits || unigramCost(word) > 12.0 ||
+                neverSuggest.blocks(word, swears, previous)) continue
+            for (i in row.indices) row[i] = i
+            for (i in prefix until size) {
+                val letter = byte(word, i)
+                var diagonal = row[0]++
+                for (j in suffix.indices) {
+                    val above = row[j + 1]
+                    val substitution = diagonal + if (suffix[j] == letter) 0 else 1
+                    row[j + 1] = minOf(substitution, above + 1, row[j] + 1)
+                    diagonal = above
+                }
+            }
+            if (row.last() in 1..edits) result.add(word)
+        }
+        return result.sortedBy(::frequencyCost).take(12)
+    }
+
     companion object {
         private const val UNCOUNTED = 256
         private val sharedAssets = HashMap<String, TypingModel>()

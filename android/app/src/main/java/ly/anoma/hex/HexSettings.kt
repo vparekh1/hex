@@ -64,7 +64,7 @@ import ly.anoma.hex.words.WordsStore
 
 private enum class Page(val title: Int) {
     Home(R.string.app_name), Dictation(R.string.settings_dictation), Keyboard(R.string.settings_keyboard), Privacy(R.string.settings_privacy),
-    Labs(R.string.settings_labs),
+    Labs(R.string.settings_labs), Rejections(R.string.rejected_corrections),
     Language(R.string.settings_dictation_language), Layout(R.string.settings_keyboard_layout), Height(R.string.settings_keyboard_height),
     Styles(R.string.settings_style),
     Policy(R.string.settings_privacy_policy), Licences(R.string.settings_licences), Licence(R.string.settings_licences),
@@ -75,7 +75,7 @@ private enum class Page(val title: Int) {
     val parent get() = when (this) {
         Diagnostics, KeyColors, HoldDelays, Holds, Sounds, HardwareShortcuts -> Labs
         Language, Styles, Replacements, WordsFile -> Dictation
-        Layout, Height -> Keyboard
+        Layout, Height, Rejections -> Keyboard
         Policy, Licences -> Privacy
         Licence -> Licences
         else -> Home
@@ -468,6 +468,10 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Rule(); Toggle(stringResource(R.string.settings_auto_capitalisation), stringResource(R.string.settings_auto_capitalisation_detail),
                                 autoCapitalize) { typing.autoCapitalize = it }
                             Rule(); Toggle(stringResource(R.string.settings_autocorrect), stringResource(R.string.settings_autocorrect_detail), autocorrect) { typing.autocorrect = it }
+                            if (BuildConfig.DEBUG) {
+                                Rule()
+                                Entry("Rejected corrections", "Review and restore corrections you undid.", action = { open(Page.Rejections) })
+                            }
                             // Shown under Autocorrect while it is on, as on iPhone (it was alone on an Experiments page, on by default).
                             if (autocorrect) { Rule(); Toggle(stringResource(R.string.settings_spatial), stringResource(R.string.settings_spatial_detail), spatial) { typing.spatial = it } }
                             Rule(); Toggle(stringResource(R.string.settings_swipe), stringResource(R.string.settings_swipe_detail), swipe) { typing.swipe = it }
@@ -489,6 +493,8 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Spacer(Modifier.width(8.dp)); Label(stringResource(R.string.settings_privacy_line), weight = FontWeight.Medium, lines = Int.MAX_VALUE)
                         }
                         Label(stringResource(R.string.settings_privacy_detail), muted = true, size = 14, lines = Int.MAX_VALUE)
+                        if (BuildConfig.DEBUG) Label("Hex remembers how often you undo each autocorrection. You can opt in to encrypted spellings and restore corrections in Keyboard → Rejected corrections.",
+                            muted = true, size = 14, lines = Int.MAX_VALUE)
                         // What each lab keeps, one row per lab under its own name: rows with no arrow, so they read as a
                         // list, not as links. The policy, one tap below, keeps the long form.
                         Label(stringResource(R.string.settings_privacy_labs), muted = true, size = 14, lines = Int.MAX_VALUE)
@@ -518,6 +524,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                     }
                     Page.Feedback -> FeedbackForm(done = { open(Page.Home) })
                     Page.Diagnostics -> if (BuildConfig.DIAGNOSTICS) DiagnosticsPage()
+                    Page.Rejections -> RejectedCorrectionsPage(typing.rejections, revision)
                     Page.Replacements -> WordReplacementsPage(speech, words, revision)
                     Page.WordsFile -> WordsFilePage(speech, words, revision)
                     Page.Labs -> {
@@ -607,6 +614,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                             Action(stringResource(R.string.learn_fixes_cancel)) { forgetting = false }
                                             Action(stringResource(R.string.learn_fixes_delete_action)) {
                                                 fixStore.clear(); AdaptiveTouchStore.clear(context); typing.forgetFastTapsGain()
+                                                if (BuildConfig.DEBUG) typing.rejections.clear()
                                                 forgetting = false
                                             }
                                         }
@@ -765,7 +773,7 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                 Rule()
                                 if (BuildConfig.DEBUG) {
                                     val smartContext = remember(revision) { typing.smartContext }
-                                    Toggle("Smart context autocorrect", "Use recent words on this line to rank tap corrections and swipes on device. Requires autocorrect.",
+                                    Toggle("Smart context autocorrect", "Rank tap corrections, swipes and three English alternatives for the current word on device. Requires autocorrect.",
                                         smartContext, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
                                     Rule()
                                     if (smartContext) {

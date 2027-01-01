@@ -36,7 +36,8 @@ internal class SpatialDecoder(val model: TypingModel) {
     class Tap(val cost: DoubleArray, val choices: IntArray, val belowLetters: Boolean, val missedSpaceCost: Double,
               val spaceCost: Double = Double.POSITIVE_INFINITY, val barCost: Double = Double.POSITIVE_INFINITY)
     data class Reading(val text: String, val cost: Double, val frequency: Int)
-    data class Decision(val replace: String?, val readings: List<Reading>)
+    data class Decision(val replace: String?, val readings: List<Reading>,
+                        val alternatives: List<Int> = emptyList())
     // Google Books English has richer word pairs; these are the shared iOS R1 weights.
     private val lmWeight = if (model.language == "en") 1.5 else 1.25
     // Spanish's many one- and two-letter words ("a", "es", "va") make a letter read as a space too
@@ -239,7 +240,8 @@ internal class SpatialDecoder(val model: TypingModel) {
         if (!cost.isFinite()) return none
         val readings = ArrayList<Reading>()
         // iOS applies the language score only to the five best spatial readings.
-        for ((w, spatial) in search(taps, 0, taps.size, 1, swears, previous).sortedWith(spatialOrder).take(5)) if (w != literal)
+        val matches = search(taps, 0, taps.size, 1, swears, previous).sortedWith(spatialOrder)
+        for ((w, spatial) in matches.take(5)) if (w != literal)
             readings.add(Reading(model.text(w), spatial + lmWeight * model.languageCost(previous, w), model.frequencyCost(w)))
         if (personal != null) for ((w, spatial) in search(taps, 0, taps.size, 1, swears, previous, personal).sortedWith(spatialOrder).take(3))
             if (w != yours) readings.add(Reading(personal.text(w), spatial + lmWeight * USER_WORD_COST, (USER_WORD_COST * 8).toInt()))
@@ -314,7 +316,9 @@ internal class SpatialDecoder(val model: TypingModel) {
             }
         }
         if (best == null && replace == null) return none
-        return Decision(replace, shown.take(3))
+        // The strip can offer a nearby spelling even when it loses to the literal.
+        // Keep these out of replacement thresholds, joins and automatic corrections.
+        return Decision(replace, shown.take(3), matches.take(12).map { it.word })
     }
 
     // The likeliest word of the same taps each moved by one key, read with no slips, its spatial cost and the word before's

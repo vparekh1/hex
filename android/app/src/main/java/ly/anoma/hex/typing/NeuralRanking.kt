@@ -12,6 +12,25 @@ internal enum class SwipeStrength(val weight: Double, val bonus: Double, val lim
 internal object NeuralRanking {
     private const val WEIGHT = 0.65
 
+    /** The text already entered is fixed. Only rank alternatives the decoder found
+     * for these keys or this gesture, using the cached row before this word.
+     * Unscorable words retain decoder order as fallbacks. Keep personal spellings
+     * and shortcuts in their original slots. No additional model pass per candidate. */
+    fun alternatives(scores: TypingScores, model: TypingModel, candidates: List<String>,
+                     keep: (String) -> Boolean): List<String> {
+        val unique = candidates.distinctBy { it.lowercase().replace('’', '\'') }
+        val free = unique.indices.filterNot { keep(unique[it]) }
+        val ranked = free.map { index ->
+            val word = unique[index].lowercase().replace('’', '\'')
+            val id = model.index(word)
+            val cost = if (id < 0) null else scores.cost(word, model.unigramCost(id))
+            unique[index] to (cost ?: Double.POSITIVE_INFINITY)
+        }.sortedBy { it.second }
+        val result = unique.toMutableList()
+        for ((i, slot) in free.withIndex()) result[slot] = ranked[i].first
+        return result.take(Suggestion.SLOTS)
+    }
+
     fun taps(scores: TypingScores, model: TypingModel, previous: Int, typed: String, known: Boolean,
              personal: PersonalWords?, readings: MutableList<SpatialDecoder.Reading>, lmWeight: Double) {
         if (personal?.owns(typed) == true) return

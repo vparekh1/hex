@@ -2,9 +2,6 @@ package ly.anoma.hex.typing
 
 import android.content.Context
 import android.content.SharedPreferences
-import java.security.MessageDigest
-import java.util.Base64
-import java.util.Locale
 import ly.anoma.hex.keyboard.CustomHeight
 import ly.anoma.hex.keyboard.HardwareShortcut
 import ly.anoma.hex.keyboard.HeldDeleteWords
@@ -398,20 +395,12 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
         get() = prefs.getBoolean(TEST_KEYBOARD_ON_HOME, false)
         set(value) { prefs.edit().putBoolean(TEST_KEYBOARD_ON_HOME, value).apply() }
 
-    // Remember only explicit rejection of this exact pair in this language; never save typed text.
-    private fun pair(language: String, original: String, replacement: String): String {
-        // A smart apostrophe counts as the straight one it replaces, so rejecting a fix twice still
-        // blocks it when the keyboard inserts the fix's curly spelling.
-        val bytes = (language + "\u0000" + original.lowercase(Locale.ROOT).replace('\u2019', '\'') + "\u0000" +
-            replacement.lowercase(Locale.ROOT).replace('\u2019', '\'')).toByteArray()
-        return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes))
-    }
+    val rejections = RejectedCorrections(prefs)
     fun blocked(language: String, original: String, replacement: String) =
-        prefs.getInt(pair(language, original, replacement), 0) >= 2
-    fun undo(language: String, original: String, replacement: String) {
-        val key = pair(language, original, replacement)
-        prefs.edit().putInt(key, (prefs.getInt(key, 0) + 1).coerceAtMost(2)).apply()
-    }
+        rejections.blocked(language, original, replacement)
+    fun undo(language: String, original: String, replacement: String) =
+        rejections.undo(language, original, replacement)
+
     companion object {
         const val SUGGEST_SWEAR_WORDS = "suggestSwearWords"
         const val NUMBER_ROW = "numberRow"

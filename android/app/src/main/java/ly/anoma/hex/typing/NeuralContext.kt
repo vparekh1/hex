@@ -29,10 +29,11 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         return this
     }
 
-    @Synchronized fun prefetch(text: String) {
+    @Synchronized fun prefetch(text: String, alternatives: Boolean = false) {
         if (closed) return
         val key = key(text)
-        if (key.isEmpty() || latest?.key == key) return
+        if (key.isEmpty() && !(alternatives && language == "en")) return
+        if (latest?.key == key) return
         latest = Request(key, language)
         ready = null
         schedule()
@@ -72,7 +73,12 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         }
     }
 
-    @Synchronized fun lookup(text: String): TypingScores? = ready?.takeIf { latest?.key == key(text) }
+    // The start-of-line row is only for the strip. Leave the first word's
+    // automatic correction and the committed swipe on their existing path.
+    @Synchronized fun lookup(text: String, alternatives: Boolean = false): TypingScores? {
+        val key = key(text)
+        return ready?.takeIf { latest?.key == key && (alternatives || key.isNotEmpty()) }
+    }
 
     @Synchronized fun clear() {
         if (latest == null) return

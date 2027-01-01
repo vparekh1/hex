@@ -68,11 +68,17 @@ internal class TypingTokens(source: InputStream) {
         return intArrayOf(0) + ids.takeLast(31).toIntArray()
     }
 
-    fun scores(logs: FloatArray) = TypingScores { word, unigram ->
+    fun scores(logs: FloatArray, first: Boolean = false) = TypingScores { word, unigram ->
         // Reject pieces much more common than the word (e.g. a prefix of longer words).
         fun probability(text: String): Double {
-            val id = words[text] ?: return 0.0
-            if (unigram - ln((id - 259).toDouble()) > 1.8) return 0.0
+            // The packed table has leading-space tokens. At line start use the
+            // unspaced encoding and only score words represented by one token.
+            val id = if (first) {
+                val ids = encode(text)
+                if (ids.size != 2) return 0.0
+                ids[1]
+            } else words[text] ?: return 0.0
+            if (id >= 260 && unigram - ln((id - 259).toDouble()) > 1.8) return 0.0
             return exp(logs[id].toDouble())
         }
         val capital = word.replaceFirstChar { it.uppercaseChar() }
@@ -127,7 +133,7 @@ internal class TypingNetwork(private val weights: ByteBuffer, private val tokens
             check(score(weights, cache, ids, 0, logs, false))
         }
         previous = ids
-        return tokens.scores(logs)
+        return tokens.scores(logs, first = text.isEmpty())
     }
 
     companion object {

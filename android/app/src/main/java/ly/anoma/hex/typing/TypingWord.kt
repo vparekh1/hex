@@ -67,7 +67,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
     private var decision: SpatialDecoder.Decision? = null
     // The text before the word, the word before it (lowercase, null after punctuation) and
     // whether the word starts a sentence.
-    private var before = ""
+    var before = ""
+        private set
     private var previousText: String? = null
     private var sentenceStart = true
     /** The word a space finished, as it reads and as typed, with its taps and its space tap, while the
@@ -236,7 +237,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
      * space would put in and the readings are offered too, as plain words space never puts in (Keyboard ›
      * Autocorrect off, as Gboard keeps its suggestions with auto-correction off). */
     @JvmOverloads
-    fun strip(autocorrect: Boolean = true, nearWords: Boolean = autocorrect): List<Suggestion> {
+    fun strip(autocorrect: Boolean = true, nearWords: Boolean = autocorrect,
+              ranking: TypingScores? = null): List<Suggestion> {
         if (token.length !in 1..MAX_LENGTH) return emptyList()
         val typed = Suggestion(token, Suggestion.Kind.Typed)
         // Your shortcut: what you typed and its phrase, which space puts in whatever autocorrect does.
@@ -246,7 +248,8 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         val pool = ArrayList<String>(4)
         val lower = lookup(token.lowercase())
         val showTyped = standIn || fix != null || near != null || blocked(token) || knows(lower)
-        val size = if (showTyped) 2 else 3
+        val scores = ranking?.takeIf { nearWords && !standIn && model.language == "en" && !protected() && !blocked(token) }
+        val size = if (scores != null) Int.MAX_VALUE else if (showTyped) 2 else 3
         val lowered = !addsCapitals && token.none { it.isUpperCase() }
         fun add(word: String) {
             val s = if (lowered && decoder.personal?.owns(word) != true) word.lowercase() else word
@@ -282,8 +285,22 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
         for (s in short) add(s)
         // Your own words before the rest of the dictionary's (iOS lists UILexicon terms with them).
         for (w in personalCompletions) add(yours(w))
-        if (!standIn) for (w in model.completions(lower, suggestSwearWords, previous)) add(shown(model.text(w)))
+        val limit = if (scores != null && token.length <= 3) 12 else 3
+        if (!standIn) for (w in model.completions(lower, suggestSwearWords, previous, limit)) add(shown(model.text(w)))
         if (readings && token.length < 3) read()
+        if (scores != null) {
+            if (readings && token.length >= 3) {
+                for (id in decision().alternatives) add(shown(model.text(id)))
+            }
+            if (!literalOnly) for (id in model.nearby(lower, suggestSwearWords, previous)) add(shown(model.text(id)))
+            val ranked = NeuralRanking.alternatives(scores, model, pool) {
+                it == fix || decoder.personal?.owns(it) == true || it == suggestOnly[lower]
+            }
+            if (ranked.isNotEmpty()) {
+                val choices = ranked.map { Suggestion(it, if (it == fix) Suggestion.Kind.Fix else Suggestion.Kind.Word) }
+                return if (choices.size < Suggestion.SLOTS && showTyped) listOf(typed) + choices else choices
+            }
+        }
         if (pool.isEmpty()) return listOf(typed)
         val first = if (fix != null) Suggestion(fix, Suggestion.Kind.Fix) else Suggestion(pool[0], Suggestion.Kind.Word)
         val words = listOf(first) + pool.drop(1).map { Suggestion(it, Suggestion.Kind.Word) }
@@ -362,7 +379,7 @@ internal class TypingWord(val decoder: SpatialDecoder, val spatial: Boolean) {
             decoder.replaces(replace, typed, drawn, previous, suggestSwearWords) == true -> replace
             else -> own
         }
-        return if (kept == replace) personal else SpatialDecoder.Decision(kept, personal.readings)
+        return if (kept == replace) personal else personal.copy(replace = kept)
     }
     // Your own words are always yours to offer, as iOS offers UILexicon terms.
     private fun blocked(spelling: String) = model.neverSuggest.blocks(lookup(spelling.lowercase()), suggestSwearWords, previous) &&
