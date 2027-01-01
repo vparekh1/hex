@@ -112,6 +112,27 @@ class DevPlusContextTest {
         } finally { release.countDown(); context.close() }
     }
 
+    @Test fun onlyEnglishOnEliteGenFiveUsesTheFastPath() {
+        assertTrue(TypingNetwork.supportsElite("en", "SM8850-AC"))
+        assertTrue(TypingNetwork.supportsElite("en", "Snapdragon 8 Elite Gen 5"))
+        assertFalse(TypingNetwork.supportsElite("en", "SM8750"))
+        assertFalse(TypingNetwork.supportsElite("fr", "SM8850"))
+        assertFalse(TypingNetwork.supportsElite("en", "unknown"))
+    }
+
+    @Test fun layoutChangeDropsReadyScores() {
+        val context = NeuralContext { language ->
+            NeuralContext.Predictor { TypingScores { _, _ -> if (language == "en") 1.0 else 2.0 } }
+        }
+        try {
+            context.forLanguage("en").prefetch("same")
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (context.lookup("same") == null && System.nanoTime() < deadline) Thread.sleep(5)
+            assertEquals(1.0, context.lookup("same")?.cost("test", 0.0))
+            assertNull(context.forLanguage("fr").lookup("same"))
+        } finally { context.close() }
+    }
+
     @Test fun releasedTokenizer() {
         assumeTrue(assets.isDirectory)
         val tokenizer = TypingTokens(File(assets, "tokens.bin").inputStream())
@@ -131,18 +152,28 @@ class DevPlusContextTest {
             it.map(FileChannel.MapMode.READ_ONLY, 0, it.size())
         }
         val cached = TypingNetwork(weights, tokens)
+        val elite = TypingNetwork(weights, tokens, useElite = true)
         for (key in listOf("I", "I want", "I want to", "I want to go", "I want", "The dog wagged its",
             "I will meet you over", "They live with", "hello ".repeat(40))) {
             val row = cached.predict(key)
             val fresh = TypingNetwork(weights, tokens).predict(key)
+            val accelerated = elite.predict(key)
+            assertTrue(elite.accelerated)
             for (word in listOf("the", "there", "their", "to", "tail", "rail")) {
                 assertEquals(fresh.cost(word, 0.0)!!, row.cost(word, 0.0)!!, 0.001)
+                assertEquals(fresh.cost(word, 0.0)!!, accelerated.cost(word, 0.0)!!, 0.1)
             }
-            if (key == "The dog wagged its") assertEquals("tail", rail(19.0, row))
+            if (key == "The dog wagged its") {
+                assertEquals("tail", rail(19.0, row))
+                assertEquals("tail", rail(19.0, accelerated))
+                assertNull(rail(0.0, accelerated))
+            }
             if (key == "I will meet you over" || key == "They live with") {
                 val choices = listOf(SwipeDecoder.Candidate("their", 1.0), SwipeDecoder.Candidate("there", 1.1))
-                assertEquals(if (key.endsWith("over")) "there" else "their",
-                    decoder.swipe.ranked(choices, key.substringAfterLast(' '), row).first())
+                for (scores in listOf(row, accelerated)) {
+                    assertEquals(if (key.endsWith("over")) "there" else "their",
+                        decoder.swipe.ranked(choices, key.substringAfterLast(' '), scores).first())
+                }
             }
         }
     }

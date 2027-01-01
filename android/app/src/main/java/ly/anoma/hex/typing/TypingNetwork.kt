@@ -1,6 +1,7 @@
 package ly.anoma.hex.typing
 
 import android.content.res.AssetManager
+import android.os.Build
 import java.io.DataInputStream
 import java.io.FileInputStream
 import java.io.InputStream
@@ -81,31 +82,49 @@ internal class TypingTokens(source: InputStream) {
 }
 
 /** Worker-confined KV state. Only immutable rows of log probabilities leave the worker. */
-internal class TypingNetwork(private val weights: ByteBuffer, private val tokens: TypingTokens) : NeuralContext.Predictor {
+internal class TypingNetwork(private val weights: ByteBuffer, private val tokens: TypingTokens,
+                             useElite: Boolean = false) : NeuralContext.Predictor {
+    var accelerated = useElite
+        private set
     private val cache = ByteBuffer.allocateDirect(12 * 32 * 2 * 128 * 4)
     private var previous = intArrayOf()
 
-    private external fun score(weights: ByteBuffer, cache: ByteBuffer, ids: IntArray, prefix: Int, logs: FloatArray): Boolean
+    private external fun score(weights: ByteBuffer, cache: ByteBuffer, ids: IntArray, prefix: Int, logs: FloatArray, fast: Boolean): Boolean
 
     override fun predict(text: String): TypingScores {
         val ids = tokens.encode(text)
         var prefix = 0
         while (prefix < minOf(previous.size, ids.lastIndex) && previous[prefix] == ids[prefix]) prefix++
         val logs = FloatArray(VOCAB)
-        check(score(weights, cache, ids, prefix, logs))
+        if (!score(weights, cache, ids, prefix, logs, accelerated)) {
+            // Never combine the FP16-input cache with the reference kernel.
+            check(accelerated)
+            accelerated = false
+            check(score(weights, cache, ids, 0, logs, false))
+        }
         previous = ids
         return tokens.scores(logs)
     }
 
     companion object {
-        fun load(assets: AssetManager): TypingNetwork {
+        fun supportsElite(language: String, soc: String) = language == "en" &&
+            (soc.contains("SM8850", ignoreCase = true) || soc.contains("8 Elite Gen 5", ignoreCase = true))
+
+        // Only the immutable vocabulary survives a field change. Never retain token IDs,
+        // attention state or predictions in this shared table.
+        @Volatile private var vocabulary: TypingTokens? = null
+
+        fun load(assets: AssetManager, language: String, reference: Boolean = false): TypingNetwork {
             System.loadLibrary("hextyping")
             val weights = assets.openFd("typing-lm/weights.bin").use { fd ->
                 FileInputStream(fd.fileDescriptor).channel.use {
                     it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.length)
                 }
             }
-            return TypingNetwork(weights, TypingTokens(assets.open("typing-lm/tokens.bin")))
+            val fast = !reference && supportsElite(language, Build.SOC_MODEL)
+            val tokens = if (fast) vocabulary ?: TypingTokens(assets.open("typing-lm/tokens.bin")).also { vocabulary = it }
+                else TypingTokens(assets.open("typing-lm/tokens.bin"))
+            return TypingNetwork(weights, tokens, fast)
         }
     }
 }

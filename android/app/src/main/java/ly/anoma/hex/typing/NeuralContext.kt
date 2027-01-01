@@ -4,11 +4,12 @@ import java.util.concurrent.Executors
 
 /** One pending boundary, never a backlog of typed text. The IME only looks up completed rows.
  * A new field invalidates even an in-flight prediction for exactly the same text. */
-internal class NeuralContext(private val load: () -> Predictor) {
+internal class NeuralContext(private val load: (String) -> Predictor) {
     fun interface Predictor { fun predict(text: String): TypingScores }
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Hex typing") }
-    private class Request(val key: String)
+    private class Request(val key: String, val language: String)
+    private var language = ""
     private var latest: Request? = null
     private var ready: TypingScores? = null
     private var running = false
@@ -19,11 +20,20 @@ internal class NeuralContext(private val load: () -> Predictor) {
 
     private fun key(text: String) = text.takeLast(96).substringAfterLast('\n').substringAfterLast('\r').trimEnd()
 
+    /** Called by the IME thread. A layout change also invalidates in-flight results. */
+    @Synchronized fun forLanguage(value: String): NeuralContext {
+        if (value != language) {
+            clear()
+            language = value
+        }
+        return this
+    }
+
     @Synchronized fun prefetch(text: String) {
         if (closed) return
         val key = key(text)
         if (key.isEmpty() || latest?.key == key) return
-        latest = Request(key)
+        latest = Request(key, language)
         ready = null
         schedule()
     }
@@ -41,7 +51,7 @@ internal class NeuralContext(private val load: () -> Predictor) {
                 latest ?: run { running = false; return }
             }
             try {
-                val model = network ?: load().also { network = it }
+                val model = network ?: load(request.language).also { network = it }
                 if (synchronized(this) { latest !== request }) continue
                 val result = model.predict(request.key)
                 synchronized(this) {

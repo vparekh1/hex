@@ -14,7 +14,11 @@ Turn on **Settings → Labs → Keyboard → Smart context autocorrect** and lea
 
 The Dev Plus build bundles about 72 MiB from the [iPhone HexTypingLM 38M release](https://github.com/anomalyco/hex/releases/tag/ios-typing-lm-v1). Preparation verifies the archive SHA-256 before packing the FP16 tensors and byte-level tokenizer. The model runs locally. No input is written to disk or sent to a server by the neural scorer. It looks at up to 96 characters from this line, keeping the last 31 tokens plus the start token. The worker drops context when you change fields or hide the keyboard.
 
-The ARM64 path targets the Find X9 Ultra's CPU with NEON, FP32 accumulation and four-position batches for the initial context. It reuses attention keys and values only for the matching token prefix. Only the last position needs a vocabulary projection. This leaves the GPU available for Qwen. If a prediction is late, absent or for different text, Hex uses its ordinary decoder. The model reranks plausible words from the touch and swipe decoders. It doesn't generate arbitrary rewrites or revise the preceding word with right-hand context.
+On the **English layout** on Snapdragon 8 Elite Gen 5 (SM8850), Hex uses up to four CPU threads and ARM widening FP16 multiply-add instructions. The original FP16 weights stay unchanged. The projections round their inputs to FP16 and accumulate in FP32. Attention, normalization and softmax stay in full precision. The final layer computes only the last output while still caching keys and values for every position. The GPU stays available for Qwen. Other processors and layouts use the original decoder. If the instructions are unavailable or a calculation fails, Hex retries with the standard model and a fresh cache.
+
+To measure on the Find X9 Ultra, enable **Smart context autocorrect** and tap **English typing speed → Test** in the same Labs panel. The test uses fixed English prompts and separate caches. It checks four word scores against the reference, then alternates which path runs first and reports the median of 15 measurements for each path. One test changes only the final token and one switches between sentences. Times include tokenization and scoring after warmup. They exclude loading the model, rendering and touch processing. Host results cannot predict the phone's speedup because the standard ARM64 kernel already uses NEON.
+
+If a prediction is late, absent or for different text, Hex uses its ordinary decoder. The model reranks plausible words from taps and swipes. It doesn't generate arbitrary rewrites or revise the preceding word with right-hand context.
 
 To compare on your phone, use the same layout and autocorrect settings in both runs. Alternate the switch off and on. Try tapping “The dog wagged its rail” with the R near T, then with R centered. Check ordinary names, custom words, gesture previews and backspace undo. Test both a newly opened keyboard and one that has been in use for several sentences. Device speed and correction rates require a phone benchmark.
 
@@ -65,7 +69,7 @@ To run the optional real-weight typing test on Linux x86-64 after preparation, r
 
 ```sh
 cd android
-g++ -O3 -march=native -std=c++17 -shared -fPIC -fvisibility=hidden \
+g++ -O3 -march=native -std=c++17 -pthread -shared -fPIC -fvisibility=hidden \
     -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/typing/typing.cpp \
     -o "$PWD/devplus/target/libhextyping.so"
 JAVA_TOOL_OPTIONS="-Dhex.typing.library=$PWD/devplus/target/libhextyping.so" \

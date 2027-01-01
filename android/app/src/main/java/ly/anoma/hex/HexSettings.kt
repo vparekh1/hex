@@ -52,6 +52,7 @@ import ly.anoma.hex.keyboard.KeyboardHeight
 import ly.anoma.hex.speech.*
 import ly.anoma.hex.typing.AdaptiveTouchModel
 import ly.anoma.hex.typing.AdaptiveTouchStore
+import ly.anoma.hex.typing.TypingNetwork
 import ly.anoma.hex.typing.TypingPreferences
 import ly.anoma.hex.updates.Updates
 import ly.anoma.hex.words.ImportedWordsRows
@@ -761,9 +762,14 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     shiftedWords) { typing.shiftedWords = it }
                                 Rule()
                                 if (BuildConfig.DEBUG) {
+                                    val smartContext = remember(revision) { typing.smartContext }
                                     Toggle("Smart context autocorrect", "Use recent words on this line to rank tap corrections and swipes on device. Requires autocorrect.",
-                                        remember(revision) { typing.smartContext }, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
+                                        smartContext, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
                                     Rule()
+                                    if (smartContext && TypingNetwork.supportsElite("en", Build.SOC_MODEL)) {
+                                        TypingSpeedRow()
+                                        Rule()
+                                    }
                                 }
                                 // Labs › Keyboard › Adaptive touch: off, the keys read the drawn centres and learn nothing;
                                 // what was learned stays on the phone until Reset touch learning or Delete what Hex learned.

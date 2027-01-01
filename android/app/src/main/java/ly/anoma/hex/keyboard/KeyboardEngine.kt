@@ -626,7 +626,8 @@ internal class KeyboardEngine(
         if (neural == null || !feedback.smartContext || !feedback.autocorrect || word?.standIn != false ||
             secure || !correctingField || !learnsTyping || exactField || keyEventEditor) return null
         val info = editor ?: return null
-        return neural.takeIf { FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType) }
+        if (!FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) return null
+        return neural.forLanguage(word?.decoder?.model?.language ?: return null)
     }
 
     /** Next words for the text before the cursor, capitalised as shift would be. An empty field with

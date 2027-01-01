@@ -2,7 +2,12 @@ package ly.anoma.hex
 
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ly.anoma.hex.speech.*
+import ly.anoma.hex.typing.TypingBenchmark
 
 @Composable internal fun DevPlusRows(speech: SpeechPreferences, revision: Int, style: Style, clean: Boolean) {
     val app = LocalContext.current.applicationContext
@@ -64,4 +69,28 @@ import ly.anoma.hex.speech.*
             }
         }
     }
+}
+
+@Composable internal fun TypingSpeedRow() {
+    val app = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("Compare both CPU paths using fixed English samples. No typing history is read.") }
+    val test: () -> Unit = {
+        busy = true
+        scope.launch {
+            try {
+                note = withContext(Dispatchers.Default) { TypingBenchmark.run(app.assets) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
+                note = "Could not finish the speed test. Check the model installation and try again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+    Entry("English typing speed", if (busy) "Timing the 38M model on this phone…" else note, "Test",
+        if (busy) null else test, noteLines = 6)
 }
