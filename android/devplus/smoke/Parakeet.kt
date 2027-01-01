@@ -33,6 +33,7 @@ fun main(args: Array<String>) {
             throw error
         }
         println("::notice::Bundled test clip output " + result.take(250).replace(Regex("[^a-zA-Z .',?!]"), "_"))
+        println("::notice::Opening four seconds " + it.transcribe(pcm.copyOf(64000)).take(100).replace(Regex("[^a-zA-Z .',?!]"), "_"))
         check(passesParakeetProbe(result)) { "Fixed speech clip failed the transcription check" }
         println("::notice::Parakeet passed the 11-second transcription check with the v3 vocabulary")
     }

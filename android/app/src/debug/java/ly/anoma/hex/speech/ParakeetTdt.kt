@@ -84,13 +84,16 @@ internal class ParakeetTdt(
         val values = (get(name).get() as OnnxTensor).floatBuffer
         check(values.remaining() == output.size)
         values.get(output)
+        check(output[0].isFinite()) { "Nonfinite $name (${output.count { !it.isFinite() }} invalid values)" }
     }
 
     fun transcribe(pcm: ShortArray, hints: List<String> = emptyList()): String {
         val count = pcm.size / 160
         val encoded = FloatArray(165 * 640)
         tensor(features.extract(pcm), 1, 1320, 128).use { input ->
-            indices(IntArray(1320) { if (it < count) 1 else 0 }).use { mask ->
+            // Fully masked padding rows produce NaNs in the exported attention softmax.
+            // Keep zero feature padding visible, and decode only frames covered by real audio.
+            indices(IntArray(1320) { 1 }).use { mask ->
                 encoder.run(mapOf("input_features" to input, "attention_mask" to mask)).use {
                     it.read("encoder_out", encoded)
                 }
