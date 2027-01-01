@@ -2,7 +2,7 @@
 # Run from a Linux host with the Android NDK and the Rust Android target installed.
 set -euo pipefail
 cd "$(dirname "$0")"
-python3 check-parakeet.py
+bash smoke/parakeet.sh
 bundle=$(mktemp)
 trap 'rm -f "$bundle"' EXIT
 url=https://github.com/anomalyco/hex/releases/download/model-cleanup-tagger-3/HexCleanupTagger-3-onnx.zip

@@ -1,0 +1,9 @@
+NVIDIA Parakeet-TDT-0.6B-v3, NVIDIA Corporation, licensed under CC BY 4.0
+https://creativecommons.org/licenses/by/4.0/
+https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+Optional ONNX conversion by Qualcomm AI Hub Models, v0.70.0
+https://aihub.qualcomm.com/models/parakeet_tdt
+Vocabulary converted to indexed text by sherpa-onnx, unmodified tokens.txt from
+sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2
+https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models
+Archive SHA-256 45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d

@@ -1,0 +1,33 @@
+package ly.anoma.hex.speech
+
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import javax.sound.sampled.AudioSystem
+
+/** Host-only graph contract check, using the very same features and decoder as Android. */
+fun main(args: Array<String>) {
+    val root = File(args.single())
+    val env = OrtEnvironment.getEnvironment()
+    val pieces = tdtVocabulary(File("../app/src/debug/assets/parakeet.tokens").readLines())
+    val clip = AudioSystem.getAudioInputStream(File("../app/src/diagnostics/assets/speed-test.wav"))
+    val buffer = ByteBuffer.wrap(clip.use { it.readBytes() }).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    val pcm = ShortArray(buffer.remaining())
+    buffer.get(pcm)
+    ParakeetTdt(env, pieces) { part ->
+        val model = root.walkTopDown().single { it.name == "$part.onnx" && it.isFile }
+        OrtSession.SessionOptions().use {
+            it.setIntraOpNumThreads(2)
+            it.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.NO_OPT)
+            env.createSession(model.absolutePath, it).also { graph ->
+                println("::notice::Parakeet $part ${graph.inputNames} -> ${graph.outputNames}")
+            }
+        }
+    }.use {
+        val result = it.transcribe(pcm)
+        check(passesParakeetProbe(result)) { "Fixed speech clip failed the transcription check" }
+        println("::notice::Parakeet passed the 11-second transcription check with the v3 vocabulary")
+    }
+}
