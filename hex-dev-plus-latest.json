@@ -1,33 +1,43 @@
 {
-  "version": "0.2.4-dev-plus.19",
-  "source": "62086902ed69b5a988019e0e3525c5b702187c2e",
+  "version": "0.2.4-dev-plus.20",
+  "source": "e044d91b7b3fbcbe6e6fc40b272ed3ccdb7a2047",
   "previous": "62086902ed69b5a988019e0e3525c5b702187c2e",
-  "plus": "483ae8841bccd903c4730d8bd357027e4c7c979f",
-  "previous_plus": "8fdc851666917de06f98886fa2c8727d46b4cc15",
-  "inputs": "42106739db83380fc461d06baf7f613b76c85fe36de8cc7a754962a764beeff5",
-  "previous_inputs": "1ad5f46ba3715e9263dfed87d8aec7d90ff6b2b37cfbffdee44d4ac91ea44ac4",
-  "run_id": 53155688867,
-  "nightly_number": 24,
-  "run_number": 19,
-  "artifact_id": 18409970835,
-  "version_code": 24,
+  "plus": "c07cd2d07ad444674533b11df566cd8bfb0888fc",
+  "previous_plus": "483ae8841bccd903c4730d8bd357027e4c7c979f",
+  "inputs": "32d603b4864da103db5bed250ad44ead75da26714bca0c992cd951badb4aa57c",
+  "previous_inputs": "42106739db83380fc461d06baf7f613b76c85fe36de8cc7a754962a764beeff5",
+  "run_id": 53162376964,
+  "nightly_number": 29,
+  "run_number": 20,
+  "artifact_id": 18412545548,
+  "version_code": 25,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53155688867/artifacts/18409970835",
-  "sha256": "f415843b9025ae7c056c9d81bb9fdd40877f3650129237e9353496237f5a293e",
-  "created_at": "2027-01-01T15:29:33Z",
-  "expires_at": "2027-01-15T15:29:31Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53162376964/artifacts/18412545548",
+  "sha256": "d039bbfa4d3b3ba70689114f3e42d6743d2e530f97f1cbef4a9c9a569180120c",
+  "created_at": "2027-01-01T16:21:28Z",
+  "expires_at": "2027-01-15T16:21:25Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "483ae8841bccd903c4730d8bd357027e4c7c979f",
-      "title": "Offer opt-in English dictation hints from confirmed typing fixes and personal dictionary entries"
+      "commit": "c07cd2d07ad444674533b11df566cd8bfb0888fc",
+      "title": "Offer verified Parakeet v3 on Hexagon v81 in Dev Plus Labs with streaming and CPU recovery"
     },
     {
       "repository": "vparekh1/hex",
-      "commit": "c4ae1db747c329fb6fa1799dde894e42bb47a318",
-      "title": "Add English neural next words, live and previous-word corrections, private typing insights and offline GIFs"
+      "commit": "bb068baee64e9f1afcd436848ddb344c302f7624",
+      "title": "Avoid completely masked attention rows in static Parakeet v3 inference and check short clips"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "33aba29fcd529cda2a695cd0f1b1febaa2cb66d6",
+      "title": "Verify v3 acoustic features, TDT decoder and vocabulary on the pinned Qualcomm graphs with a fixed speech clip"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "159418dc6bf379237774fb1016ff8298df49f486",
+      "title": "Check the public Parakeet export and record the model layout and digest before integrating it"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-24-18409970835/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-25-18412545548/Hex-Dev-Plus.apk"
 }
