@@ -70,6 +70,53 @@ class DevPlusContextTest {
         assertEquals("their", swipe(0.1))
     }
 
+    @Test fun strongContextCanRescueACloseSwipeAgainstAnUnscoredRareWord() {
+        val scores = TypingScores { word, _ -> if (word == "really") 3.73 else null }
+        fun top(gap: Double, row: TypingScores?, level: SwipeStrength = SwipeStrength.Balanced) = decoder.swipe.ranked(listOf(
+            SwipeDecoder.Candidate("tammy", 18.76), SwipeDecoder.Candidate("really", 18.76 + gap)
+        ), "not", row, level).first()
+        assertEquals("tammy", top(5.01, null))
+        assertEquals("really", top(5.01, scores))
+        for (level in SwipeStrength.entries) {
+            assertEquals("really", top(5.01, scores, level))
+            assertEquals("tammy", top(10.0, scores, level))
+        }
+        assertEquals("tammy", top(6.0, scores, SwipeStrength.Light))
+        assertEquals("really", top(6.0, scores, SwipeStrength.Balanced))
+        assertEquals("tammy", top(7.5, scores, SwipeStrength.Balanced))
+        assertEquals("really", top(7.5, scores, SwipeStrength.Strong))
+        assertEquals("tammy", top(5.01, TypingScores { _, _ -> null }))
+        decoder.personal = PersonalWords(model, listOf("tammy"), emptyMap())
+        assertEquals("tammy", top(5.01, scores))
+    }
+
+    @Test fun contactCandidatesAreLimitedToPersonContextsAndKeepSpelling() {
+        val contacts = SwipeContacts.from(sequenceOf(
+            "Tammy" to "Bennett", "Zoë" to "O’Neil", "Mavika" to "Jones",
+            "123-456" to null, "a@b.org" to null))
+        val names = contacts.forText("I'll call ")
+        assertEquals("Tammy", names["tammy"])
+        assertEquals("Zoë", names["zoe"])
+        assertEquals("O’Neil", names["oneil"])
+        assertEquals(6, names.size)
+        assertEquals(names, contacts.forText("Thanks, "))
+        assertEquals(mapOf("oneil" to "O’Neil"), contacts.forText("I met Zoë "))
+        for (text in listOf("It seems like it’s not ", "I really ", "recall ", "Call\n", "I met Zoë yesterday")) {
+            assertTrue(text, contacts.forText(text).isEmpty())
+        }
+        fun read(name: String, reader: SwipeReader): List<String> {
+            reader.prepare(false, "call")
+            val xs = name.map { grid.centres.getValue(it).x }.toDoubleArray()
+            val ys = name.map { grid.centres.getValue(it).y }.toDoubleArray()
+            val matches = reader.decode(xs, ys, null, name.length, grid, "call", 16)
+            return reader.ranked(matches.candidates, "call", null)
+        }
+        val reader = SwipeReader(decoder, names)
+        assertEquals("Tammy", read("tamy", reader).first())
+        assertEquals("Mavika", read("mavika", reader).first())
+        assertFalse(read("mavika", decoder.swipe).contains("Mavika"))
+    }
+
     @Test fun acceptsOnlyOrdinaryProse() {
         fun allowed(type: Int, options: Int = 0) = FieldTyping.of(type, options).allowsContext(type)
         val text = InputType.TYPE_CLASS_TEXT
@@ -164,6 +211,23 @@ class DevPlusContextTest {
         }
         val cached = TypingNetwork(weights, tokens)
         val elite = TypingNetwork(weights, tokens, useElite = true)
+        // Replay an ambiguous gesture on an English QWERTY grid. A much
+        // clearer path for the name must continue to win in the same context.
+        val sentence = "It seems like it’s not"
+        decoder.swipe.prepare(false)
+        for (mix in listOf(0.8, 1.0)) {
+            val xs = doubleArrayOf(3 + mix, 2 - mix, 0.5, 8.5 - mix, 5.0).map { it * 40 }.toDoubleArray()
+            val ys = doubleArrayOf(0.0, mix * 0.5, 1.0, 1 + mix, 0.0).map { it * 56 }.toDoubleArray()
+            val matches = decoder.swipe.decode(xs, ys, null, xs.size, grid, "not", 16).candidates
+            assertEquals("tammy", matches.first().text)
+            for (engine in listOf(cached, elite)) {
+                val scores = engine.predict(sentence)
+                for (level in SwipeStrength.entries) {
+                    val ranked = decoder.swipe.ranked(matches, "not", scores, level)
+                    assertEquals(level.name, if (mix == 0.8) "really" else "tammy", ranked.first())
+                }
+            }
+        }
         for (key in listOf("I", "I want", "I want to", "I want to go", "I want", "The dog wagged its",
             "I will meet you over", "They live with", "hello ".repeat(40))) {
             val row = cached.predict(key)

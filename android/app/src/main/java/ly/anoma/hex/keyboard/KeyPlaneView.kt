@@ -1202,7 +1202,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             trail.begin(List(st.count) { floatArrayOf(st.drawn[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
             preview.next()
         }
-        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores, s.strength) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
         return true
     }
 
@@ -1214,7 +1214,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         val grid = geometry() ?: run { ime.engine.cancelSwipe(); return }
         val scores = s.scores()
         val result = s.reader.decode(st.xs, st.ys, st.ts, st.count, grid, s.previous, if (scores == null) 8 else 16)
-        val readings = s.reader.ranked(result.candidates, s.previous, scores).take(8)
+        val readings = s.reader.ranked(result.candidates, s.previous, scores, s.strength).take(8)
         val letter = key?.let { slidTap(st, it, grid) }
         if (key != null && letter != null && readings.firstOrNull()?.let { startsAndEnds(it, letter) } != true) {
             // A tap that slid ("a" dragged a little too far and back): its letter goes in as a tap's would.

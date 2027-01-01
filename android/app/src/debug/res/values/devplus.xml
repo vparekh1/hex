@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name" translatable="false">Hex Dev Plus</string>
     <string name="settings_clean_detail">Choose how to clean up English keyboard dictation below. Other languages use the usual rules.</string>
-    <string name="settings_privacy_updates">Dev Plus updates contact GitHub for build details and signed APKs. Automatic downloads use unmetered connections. No typing or recordings are sent. Android asks before installing.</string>
+    <string name="settings_privacy_updates">Dev Plus updates contact GitHub for build details and signed APKs. Automatic downloads use unmetered connections. No typing or recordings are sent. Android asks before installing. If you enable Swipe contact names, Hex reads only first and last names into memory for English swipes. Contact names are never sent to GitHub.</string>
 </resources>

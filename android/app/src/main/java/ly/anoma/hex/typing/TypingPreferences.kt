@@ -28,6 +28,15 @@ internal class TypingPreferences(private val prefs: SharedPreferences) {
     var smartContext: Boolean
         get() = prefs.getBoolean("smartContext", false)
         set(value) { prefs.edit().putBoolean("smartContext", value).apply() }
+    var swipeContacts: Boolean
+        get() = prefs.getBoolean("swipeContacts", false)
+        set(value) { prefs.edit().putBoolean("swipeContacts", value).apply() }
+    var swipeStrength: SwipeStrength
+        get() {
+            val name = prefs.getString("swipeStrength", null)
+            return SwipeStrength.entries.firstOrNull { it.name == name } ?: SwipeStrength.Balanced
+        }
+        set(value) { prefs.edit().putString("swipeStrength", value.name).apply() }
     var autocorrect: Boolean
         get() = prefs.getBoolean("autocorrect", true)
         set(value) { prefs.edit().putBoolean("autocorrect", value).apply() }

@@ -66,6 +66,7 @@ import ly.anoma.hex.typing.AdaptiveTouchStore
 import ly.anoma.hex.typing.FastTaps
 import ly.anoma.hex.typing.ImportedWords
 import ly.anoma.hex.typing.PersonalDictionary
+import ly.anoma.hex.typing.ContactIndex
 import ly.anoma.hex.typing.NeuralContext
 import ly.anoma.hex.typing.PersonalWords
 import ly.anoma.hex.typing.SpatialDecoder
@@ -161,12 +162,21 @@ class HexKeyboard : InputMethodService() {
             words.execute { added.clear() }
         }
     }
+    private val contacts by lazy { ContactIndex(applicationContext, words) }
+    private fun refreshContacts() {
+        if (!BuildConfig.DEBUG) return
+        val info = currentInputEditorInfo
+        if (info != null && feedback.swipeContacts && feedback.smartContext && feedback.autocorrect &&
+            feedback.swipe && typingLanguage == "en" &&
+            FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) contacts.refresh()
+        else contacts.clear()
+    }
     private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(applicationContext, it) } else null
     internal val engine by lazy {
         KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
             readPersonal = { PersonalWords.read(contentResolver, it, if (feedback.importedWords) ImportedWords.read(this) else emptyList()) },
-            background = words, neural = neural,
+            background = words, neural = neural, contacts = { if (BuildConfig.DEBUG) contacts.current() else null },
             emoji = EmojiWords(assets, words),
             learned = { if (preferences.learnFixes) fixes.record(it) },
             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
@@ -178,6 +188,7 @@ class HexKeyboard : InputMethodService() {
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == "smartContext" || key == "autocorrect") neural?.clear()
+        if (key == "swipeContacts" || key == "smartContext" || key == "autocorrect" || key == "swipe") refreshContacts()
         if (key == TypingPreferences.SUGGEST_SWEAR_WORDS) engine.swearWordsChanged()
         if (key == TypingPreferences.KEY_COLORS || key == TypingPreferences.KEY_COLOR) recolor()
         if (key == TypingPreferences.NUMBER_ROW) engine.numberRowChanged()
@@ -454,6 +465,7 @@ class HexKeyboard : InputMethodService() {
     }
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        refreshContacts()
         matchNavigationBar()
         expireClips()
         // A subtype or lab change may have arrived while no view existed: it shows the right one.
@@ -949,6 +961,7 @@ class HexKeyboard : InputMethodService() {
     }
     override fun onDestroy() {
         neural?.close()
+        if (BuildConfig.DEBUG) contacts.clear()
         dropKept()
         // Another keyboard was picked: the next switch to Hex goes back to it (Voice bar from the keyboard switcher).
         if (feedback.staysOnHex && !VoiceOnly.isPicked(this)) feedback.staysOnHex = false

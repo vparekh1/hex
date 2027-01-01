@@ -616,20 +616,32 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
 /** What a swipe reads as for one language, as the keyboard offers it: [SwipeDecoder]'s readings of the
  * model, English's contractions and your own words, ranked with a rare name costing more. [prepare] on the
  * main thread before a swipe; [decode] and [ranked] may then run on any thread. */
-internal class SwipeReader(private val spatial: SpatialDecoder) {
+internal class SwipeReader @JvmOverloads constructor(private val spatial: SpatialDecoder,
+    private val names: Map<String, String> = emptyMap()) {
     val model get() = spatial.model
     private val decoder = SwipeDecoder(spatial.model)
     private var builtFrom: PersonalWords? = null
     private var built = false
 
     /** Swear words as Suggest swear words says, and the extra words again when your own words changed. */
-    fun prepare(swears: Boolean) {
+    private var activeNames: Map<String, String> = emptyMap()
+
+    @JvmOverloads fun prepare(swears: Boolean, previous: String? = null) {
         decoder.swears = swears
         val personal = spatial.personal
-        if (built && personal === builtFrom) return
+        if (built && personal === builtFrom && names.isEmpty()) return
+        if (names.isNotEmpty() && model.language == "en") {
+            val prev = previous?.lowercase()?.let(model::index) ?: -1
+            activeNames = names.filterKeys { key ->
+                val id = model.index(key)
+                personal?.owns(key) != true && !model.neverSuggest.blocks(key, swears, prev) &&
+                    (id < 0 || !model.neverSuggest.blocks(id, swears, prev))
+            }
+        }
         built = true; builtFrom = personal
         val words = (if (model.language == "en") contractions.map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.costOfContraction(it), true) }
-            else emptyList()) + personal?.words.orEmpty().map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) }
+            else emptyList()) + personal?.words.orEmpty().map { SwipeDecoder.ExtraWords.Word(it, SwipeDecoder.OWN_WORD_COST) } +
+            activeNames.keys.map { SwipeDecoder.ExtraWords.Word(it, 8.5) }
         decoder.extra = if (words.isEmpty()) null else SwipeDecoder.ExtraWords(model, words)
     }
 
@@ -641,7 +653,8 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
      * would go in capitalised mid-sentence. Common ones ("john", "york") and your own words cost nothing more, and nor
      * does any in English, whose model holds SCOWL's names at their own counts (benchmark/typing/README.md › Swipe typing). */
     @JvmOverloads
-    fun ranked(candidates: List<SwipeDecoder.Candidate>, previous: String? = null, scores: TypingScores? = null): List<String> {
+    fun ranked(candidates: List<SwipeDecoder.Candidate>, previous: String? = null, scores: TypingScores? = null,
+               strength: SwipeStrength = SwipeStrength.Balanced): List<String> {
         fun rareName(text: String): Boolean {
             // German's capitals list marks its nouns, not names, and English's names are words at their own counts.
             if (model.language == "de" || model.language == "en") return false
@@ -651,8 +664,9 @@ internal class SwipeReader(private val spatial: SpatialDecoder) {
             return i < 0 || model.unigramCost(i) > COMMON_NAME_COST
         }
         val ranked = candidates.map { it.text to (it.cost + if (rareName(it.text)) NAME_COST else 0.0) }.sortedBy { it.second }
-        return if (scores == null) ranked.map { it.first }
-            else NeuralRanking.swipe(scores, model, previous, spatial.personal, ranked)
+        val order = if (scores == null) ranked.map { it.first }
+            else NeuralRanking.swipe(scores, model, previous, spatial.personal, ranked, strength, activeNames.keys)
+        return if (activeNames.isEmpty()) order else order.map { activeNames[it] ?: it }
     }
 
     companion object {

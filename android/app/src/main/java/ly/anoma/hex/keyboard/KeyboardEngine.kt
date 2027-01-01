@@ -12,6 +12,8 @@ import ly.anoma.hex.speech.DictationEdits
 import ly.anoma.hex.speech.DictationText
 import ly.anoma.hex.speech.Spoken
 import ly.anoma.hex.speech.SpokenText
+import ly.anoma.hex.typing.SwipeStrength
+import ly.anoma.hex.typing.SwipeContacts
 import ly.anoma.hex.typing.AdaptiveTouch
 import ly.anoma.hex.typing.Correction
 import ly.anoma.hex.typing.FastTaps
@@ -59,6 +61,7 @@ internal class KeyboardEngine(
     /** Labs › Keyboard › Learn new words: adds a spelling (and its model's language) to Android's personal dictionary. */
     private val learnWord: ((String, String) -> Unit)? = null,
     private val neural: NeuralContext? = null,
+    private val contacts: () -> SwipeContacts? = { null },
 ) {
     private companion object {
         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
@@ -1363,7 +1366,7 @@ internal class KeyboardEngine(
     // MARK: Swipe typing (Keyboard › Swipe typing; SwipeTyping.kt and KeyPlaneView)
 
     /** What a swipe here is read with: the layout's reader and the word before. */
-    class SwipeContext(val reader: SwipeReader, val previous: String?, val scores: () -> TypingScores?)
+    class SwipeContext(val reader: SwipeReader, val previous: String?, val strength: SwipeStrength, val scores: () -> TypingScores?)
 
     /** Whether a letter touch may become a swipe now: the setting on, on the letters page of a word field
      * (not a password, email address or number, where Hex reads no words), with its typing model loaded and not
@@ -1386,13 +1389,17 @@ internal class KeyboardEngine(
         // A word delete took back stays remembered for this swipe; anything else ends the Undo dictation offer.
         if (dictated != null) offerUndo(null)
         continuation.clear(); cancelChip(); forgetSwipe(); adaptive?.forget()
-        val reader = w.decoder.swipe.also { it.prepare(feedback.suggestSwearWords) }
         swiping = true
         showStrip(emptyList())
         val b = before()
         contextModel()?.prefetch(b)
         val previous = TypingWord.previousWord(if (SwipeText.needsSpace(b)) "$b " else b).takeIf { it.isNotEmpty() }
-        return SwipeContext(reader, previous) { contextModel()?.lookup(b) }
+        // A separate reader keeps contact candidates out of ordinary swipes,
+        // tap corrections, other fields and asynchronous previews of later gestures.
+        val names = contactNames(b)
+        val reader = if (names.isEmpty()) w.decoder.swipe else SwipeReader(w.decoder, names)
+        reader.prepare(feedback.suggestSwearWords, previous)
+        return SwipeContext(reader, previous, feedback.swipeStrength) { contextModel()?.lookup(b) }
     }
 
     /** The swipe under way reads as [readings] so far, best first: the strip shows the first, as it would go in. */
@@ -1446,10 +1453,17 @@ internal class KeyboardEngine(
         return mask != InputType.TYPE_TEXT_FLAG_CAP_SENTENCES || TypingWord.startsSentence("$before ")
     }
 
+    private fun contactNames(before: String): Map<String, String> {
+        if (word?.decoder?.model?.language != "en" || !feedback.swipeContacts || contextModel() == null) return emptyMap()
+        return contacts()?.forText(before).orEmpty()
+    }
+
     /** A reading as it goes in: all capitals with caps lock, a capital first letter with [capital] unless it has
      * internal capitals ("iPhone", "ChatGPT"), else as the word list writes it mid-sentence. */
     private fun swipeCased(reading: String, capital: Boolean, beforeText: String = before()): String {
         if (shift.locked) return reading.uppercase(java.util.Locale.ROOT)
+        if (reading.firstOrNull()?.isUpperCase() == true &&
+            contactNames(beforeText)[SwipeContacts.key(reading)] == reading) return reading
         val shown = word?.swiped(reading, TypingWord.previousWord(beforeText).takeIf { it.isNotEmpty() }) ?: reading
         return if (capital && shown.drop(1).none { it.isUpperCase() })
             shown.replaceFirstChar { it.uppercase(java.util.Locale.ROOT) }

@@ -1,5 +1,13 @@
 package ly.anoma.hex.typing
 
+/** Bounds are in the same negative-log units as the English swipe decoder.
+ * All levels leave personal words and eligibility filters intact. */
+internal enum class SwipeStrength(val weight: Double, val bonus: Double, val limit: Double, val detail: String) {
+    Light(0.65, 4.25, 5.5, "Favor your finger path. Use strong sentence clues to resolve close matches."),
+    Balanced(0.70, 5.5, 7.0, "Give recent words more say when the gesture is ambiguous."),
+    Strong(0.90, 7.0, 9.0, "Favor likely words even with a less precise swipe. Unusual names may need a clearer gesture.")
+}
+
 /** Blend only language costs. The spatial search, filters and final replacement margins still apply. */
 internal object NeuralRanking {
     private const val WEIGHT = 0.65
@@ -40,16 +48,32 @@ internal object NeuralRanking {
     }
 
     fun swipe(scores: TypingScores, model: TypingModel, previous: String?, personal: PersonalWords?,
-              ranked: List<Pair<String, Double>>): List<String> {
-        val prev = previous?.let(model::index) ?: -1
-        val protect = ranked.firstOrNull()?.let { personal?.owns(it.first) == true } == true
+              ranked: List<Pair<String, Double>>, strength: SwipeStrength, names: Set<String>): List<String> {
+        val level = if (model.language == "en") strength else SwipeStrength.Light
+        val prev = previous?.lowercase()?.let(model::index) ?: -1
+        val protect = ranked.firstOrNull()?.let { personal?.owns(it.first) == true || it.first in names } == true
+        var rareUnscoredLeader = false
         return ranked.mapIndexed { index, (word, cost) ->
             val lower = word.lowercase()
             val id = model.index(lower)
-            val neural = if (id >= 0 && personal?.owns(word) != true) scores.cost(lower, model.unigramCost(id)) else null
+            val neural = if (id >= 0 && lower !in names && personal?.owns(word) != true) scores.cost(lower, model.unigramCost(id)) else null
             val delta = if (neural == null) 0.0 else
                 (neural.coerceIn(0.0, 18.0) - model.languageCost(prev, id)).coerceIn(-5.0, 3.0)
-            val blended = cost + WEIGHT * delta
+            // Some rare words require several BPE pieces. The prediction row cannot
+            // score them as whole words. A close single-token rival can still have
+            // strong evidence from the sentence beyond the preceding word pair.
+            if (index == 0) {
+                rareUnscoredLeader = model.language == "en" && !protect && id >= 0 && prev >= 0 &&
+                    neural == null && model.unigramCost(id) >= 12.0 && model.pairCost(prev, id) < 0
+            }
+            val extra = if (rareUnscoredLeader && neural != null && lower.length >= 3) {
+                // Require both a likely next word and a lift over its usual frequency.
+                // Limit the total adjustment to keep decisive paths intact.
+                val evidence = minOf(model.unigramCost(id) - neural - 0.5, 3 * (5.5 - neural))
+                level.bonus * (evidence / 4.25).coerceIn(0.0, 1.0)
+            } else 0.0
+            val shift = level.weight * delta - extra
+            val blended = cost + if (rareUnscoredLeader) shift.coerceAtLeast(-level.limit) else shift
             word to if (protect && index > 0) maxOf(blended, ranked.first().second) else blended
         }.sortedBy { it.second }.map { it.first }
     }

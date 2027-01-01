@@ -1,6 +1,11 @@
 package ly.anoma.hex
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import ly.anoma.hex.typing.TypingPreferences
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.Executors
@@ -112,4 +117,23 @@ import ly.anoma.hex.typing.TypingBenchmark
     }
     Entry("English typing speed", if (busy) "Timing the 38M model on this phone…" else note, "Test",
         if (busy) null else test, noteLines = 6)
+}
+
+@Composable internal fun SwipeContactsRow(typing: TypingPreferences, revision: Int) {
+    val context = LocalContext.current
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        typing.swipeContacts = granted
+        denied = !granted
+    }
+    val allowed = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+    val enabled = remember(revision) { typing.swipeContacts }
+    Toggle("Swipe contact names", if (denied || (enabled && !allowed))
+        "Contacts access is off. Allow Contacts in Android app permissions to use names."
+        else "Use first and last names after phrases like “call” or “thanks,” in English. Names stay in memory on your phone. Requires autocorrect.",
+        enabled && allowed, noteLines = Int.MAX_VALUE) { on ->
+        denied = false
+        if (!on || allowed) typing.swipeContacts = on
+        else permission.launch(Manifest.permission.READ_CONTACTS)
+    }
 }

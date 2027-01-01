@@ -50,6 +50,7 @@ import ly.anoma.hex.keyboard.HoldDelay
 import ly.anoma.hex.keyboard.HoldSpace
 import ly.anoma.hex.keyboard.KeyboardHeight
 import ly.anoma.hex.speech.*
+import ly.anoma.hex.typing.SwipeStrength
 import ly.anoma.hex.typing.AdaptiveTouchModel
 import ly.anoma.hex.typing.AdaptiveTouchStore
 import ly.anoma.hex.typing.TypingNetwork
@@ -767,6 +768,24 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                                     Toggle("Smart context autocorrect", "Use recent words on this line to rank tap corrections and swipes on device. Requires autocorrect.",
                                         smartContext, noteLines = Int.MAX_VALUE) { typing.smartContext = it }
                                     Rule()
+                                    if (smartContext) {
+                                        var choosing by remember { mutableStateOf(false) }
+                                        val level = remember(revision) { typing.swipeStrength }
+                                        Entry("English swipe context", level.detail, level.name,
+                                            { choosing = !choosing }, titleLines = 2, noteLines = Int.MAX_VALUE)
+                                        Rule()
+                                        if (choosing) for (choice in SwipeStrength.entries) {
+                                            Entry(choice.name, choice.detail, if (choice == level) "✓" else "", {
+                                                typing.swipeStrength = choice
+                                                choosing = false
+                                            }, noteLines = Int.MAX_VALUE)
+                                            Rule()
+                                        }
+                                    }
+                                    if (smartContext) {
+                                        SwipeContactsRow(typing, revision)
+                                        Rule()
+                                    }
                                     if (smartContext && TypingNetwork.supportsElite("en", Build.SOC_MODEL)) {
                                         TypingSpeedRow()
                                         Rule()
