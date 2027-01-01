@@ -37,8 +37,11 @@ std::string bytes(JNIEnv *env, jbyteArray input) {
 
 void silent(ggml_log_level, const char *, void *) {}
 
-constexpr int context = 2048, batch = 256;
+constexpr int context = 2048;
 bool adreno840 = false;
+// Bound temporary GPU buffers and limit the number of distinct batch shapes
+// seen by the driver. Keep the original CPU and other devices' prompt sizes.
+int prompt_batch() { return adreno840 ? 64 : 256; }
 using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
 // Only a fixed system prompt may be parked between calls. Move the context
 // out before processing any speech, including on cancellation or failure.
@@ -55,7 +58,7 @@ Context create_context() {
     settings.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
 #endif
     settings.n_ctx = context;
-    settings.n_batch = settings.n_ubatch = batch;
+    settings.n_batch = settings.n_ubatch = prompt_batch();
     settings.n_threads = settings.n_threads_batch = 4;
     settings.abort_callback = expired;
     settings.abort_callback_data = &deadline;
@@ -103,8 +106,11 @@ std::string generate(const std::string &prompt, bool prepare) {
         return llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, work.get()) == 0;
     };
     HEX_STAGE(prepare ? "Processing the instructions" : "Processing the sample");
+    const int batch = prompt_batch();
     for (int i = offset; i < n; i += batch) {
         if (!decode(tokens.data() + i, std::min(batch, n - i), i, false)) return {};
+        // Avoid queuing several large dispatches while the same GPU drives the display.
+        if (adreno840 && i + batch < n) llama_synchronize(ctx.get());
     }
     if (prepare) {
         llama_synchronize(ctx.get());
@@ -122,7 +128,10 @@ std::string generate(const std::string &prompt, bool prepare) {
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.2f));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(42));
     std::vector<llama_token> draft;
-    if (adreno840 && offset > 0) {
+    // Short copy checks work on the 840. For real sections, avoid requesting
+    // logits for up to 16 tokens and rolling the GPU cache back on each edit.
+    // An empty draft uses the ordinary single-token sampler.
+    if (adreno840 && offset > 0 && n - offset <= 32) {
         const std::string marker = "<|im_start|>user\n";
         auto begin = prompt.find(marker);
         auto end = prompt.rfind("<|im_end|>");

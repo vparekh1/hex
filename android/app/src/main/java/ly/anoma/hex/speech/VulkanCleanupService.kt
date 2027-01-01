@@ -48,7 +48,8 @@ internal class VulkanCleanupService : Service() {
                 val monitor = object : Runnable {
                     override fun run() {
                         if (!running.get() || SystemClock.elapsedRealtime() >= deadline) return
-                        respond(true, QwenNative.vulkanStatus())
+                        val stage = runCatching { QwenNative.vulkanStatus() }.getOrNull() ?: return
+                        respond(true, stage)
                         main.postDelayed(this, 1000)
                     }
                 }
@@ -68,10 +69,10 @@ internal class VulkanCleanupService : Service() {
                             QwenNative.configureVulkan(path.encodeToByteArray(), probe)
                             probeMode = probe
                         }
-                        if (probe) {
-                            running.set(true)
-                            main.post(monitor)
-                        }
+                        // Report only fixed stage names and counters, including for
+                        // normal requests. This never enables probe-only disk writes.
+                        running.set(true)
+                        main.postDelayed(monitor, if (probe) 0L else 1000L)
                         if (!QwenNative.load(QwenModel.file(this).absolutePath.encodeToByteArray())) {
                             failure = "GPU startup failed. " + QwenNative.vulkanStatus()
                         } else if (remaining() <= 0) failure = "Deadline expired while loading Qwen"
@@ -156,6 +157,11 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
             val remote = connected.get(minOf(5000L, timeout), TimeUnit.MILLISECONDS)
             if (dead) return lost()
             if (cancelled()) return null
+            stage = when {
+                prompt == null -> "Loading Qwen"
+                prepare -> "Preparing instructions"
+                else -> "Starting the rewrite"
+            }
             val id = ++sequence
             val response = Messenger(Handler(Looper.getMainLooper()) { msg ->
                 if (msg.what == id && msg.sendingUid == Process.myUid() && pending === result && !result.isDone) {

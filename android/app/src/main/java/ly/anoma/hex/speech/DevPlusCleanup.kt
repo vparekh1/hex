@@ -77,13 +77,26 @@ internal object DevPlusCleanup {
 
     /** Called on MicCapture's transcription worker. A late answer is discarded, never pasted later. */
     fun clean(context: Context, text: String, options: SpeechOptions, faster: Boolean,
-              cancelled: () -> Boolean = { false }): String? {
+              note: (String) -> Unit = {}, cancelled: () -> Boolean = { false }): String? {
         if (!BuildConfig.DEBUG || text.isBlank() || text.length > 8192) return null
         val app = context.applicationContext
         return options.cleanupMode.applyTo({
-            if (cancelled()) null else timed("Smart") { tagText(app, text, options, faster) }
+            if (cancelled()) null else timed("Smart") { tagText(app, text, options, faster) }.also {
+                if (it.isNullOrBlank() && options.cleanupMode.usesQwen && !cancelled()) {
+                    QwenWorker.status.value = "Smart did not finish. Skipped Qwen and used Android rules."
+                    note("Cleanup used Android rules.")
+                }
+            }
         }) { tagged ->
-            timed(options.cleanupMode.name) { QwenWorker.refine(app, tagged, options.cleanupMode, cancelled) }
+            val mode = options.cleanupMode
+            val gpu = QwenWorker.current(app).enabled
+            val result = timed(mode.name) { QwenWorker.refine(app, tagged, mode, cancelled) }
+            if (!cancelled()) when {
+                result == null -> note("${mode.name} unavailable. Kept Smart text.")
+                gpu && !QwenWorker.current(app).enabled -> note("Vulkan unavailable. Used CPU.")
+                mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
+            }
+            result
         }
     }
 

@@ -46,7 +46,7 @@ import ly.anoma.hex.typing.TypingBenchmark
             download.busy -> Entry("Qwen3-1.7B", download.note, "Pause", QwenModel::pause)
             installed -> {
                 Entry("Qwen3-1.7B", "Verified 4-bit model. Runs on this device. " + status,
-                    if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = 5)
+                    if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = Int.MAX_VALUE)
                 val running by QwenWorker.benchmark.collectAsState()
                 val state by QwenWorker.backend.collectAsState()
                 val backend = state ?: remember(app) { QwenWorker.current(app) }
@@ -61,7 +61,7 @@ import ly.anoma.hex.typing.TypingBenchmark
                     }
                     backend.enabled -> Entry("Qwen on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
                         "Use CPU", { QwenWorker.useCpu(app) }, noteLines = Int.MAX_VALUE)
-                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Allow up to 5 minutes. Both fixed samples must pass." },
+                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Allow up to 5 minutes. Two short checks and a full 70-word section must pass." },
                         "Test Vulkan", { QwenWorker.test(app) }, noteLines = Int.MAX_VALUE)
                 }
                 if (!backend.testing) {

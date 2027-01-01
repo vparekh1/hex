@@ -57,7 +57,7 @@ In Hex Dev Plus, open Settings → Dictation, enable **Clean up what I say** and
 
 For the last two modes, tap **Download** in Dictation once. This fetches [Unsloth's Qwen3-1.7B Q4_K_M](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF) (Apache 2.0, 1.11 GB) over HTTPS, checks its size and SHA-256, and stores it privately outside backups. Keep Settings open during download. A partial download can be resumed or deleted. You can remove the model from the same screen. Only model retrieval needs a connection. Inference runs locally on the selected processor with thinking disabled and fresh context per section. No text is sent to the model host.
 
-The keyboard preloads weights while recording. Qwen has 2,048 context tokens, up to 1,024 generated tokens and a 12-second rewrite budget per section on Android. Missing weights, low memory, overly long input, timeout or a rejected rewrite leave the Smart result intact. The keyboard then applies your style and vocabulary. The Qwen worker releases the model after a minute of inactivity. The settings row shows the last Qwen result status without any transcript.
+The keyboard preloads weights while recording. Qwen has 2,048 context tokens, up to 1,024 generated tokens and a 12-second rewrite budget per backend per section on Android. Missing weights, low memory, overly long input, timeout or a rejected rewrite leave the Smart result intact. The keyboard then applies your style and vocabulary. The Qwen worker releases the model after a minute of inactivity. The settings row shows the last Qwen result status without any transcript.
 
 ## Long dictation and CPU test
 
@@ -69,7 +69,7 @@ After **Test Vulkan** passes, choose **Settings → Dictation → Qwen CPU vs Vu
 
 ## Try Vulkan on Android
 
-After the model download, open **Settings → Dictation → Qwen on CPU → Test Vulkan**. Keep Settings open for up to five minutes while the phone compiles shaders and checks two fixed sample transcripts. The test shows elapsed time, the current step, and how many shaders were compiled, reused and saved. Failures include the last step. The normal runtime budget is unchanged. One contains a negation and a time, the other is a question. The app switches Intelligent and Rambler to Vulkan only if both answers match exactly. You can tap **Use CPU** at any time. Standard and Smart are unchanged.
+After the model download, open **Settings → Dictation → Qwen on CPU → Test Vulkan**. Keep Settings open for up to five minutes while the phone compiles shaders and checks three fixed sample transcripts. The test shows elapsed time, the current step, and how many shaders were compiled, reused and saved. Failures include the last step. The normal runtime budget is unchanged. The first two probes must preserve a negation and time and a question exactly. Then a 70-word Rambler section must finish and pass validation using the normal service and 12-second request deadlines. You can tap **Use CPU** at any time. Standard and Smart are unchanged.
 
 The two ARM64 libraries use [llama.cpp v1.3.0](https://github.com/ggml-org/llama.cpp/releases/tag/v1.3.0). This includes the [Qualcomm 8-bit vector workaround](https://github.com/ggml-org/llama.cpp/pull/30821) for the Adreno 840 and related devices. The app uses Android's installed Vulkan driver and makes no system changes. GPU inference runs in a private service process with flash attention disabled. The CPU library has no Vulkan dependency.
 
@@ -77,7 +77,7 @@ The Find X9 Ultra driver rejected the specialized `mul_mat_vec_q4_k_f32_f32` pip
 
 The private Android code cache holds compiled SPIR-V for static shader recipes and fused operations compiled during verification. Real dictation can reuse matching fused shaders but cannot write new fused variants. The key includes the backend version, firmware, device-specific recipe and optimization setting. Cache misses, evictions and invalid entries trigger recompilation. The driver may still need to build pipelines. No transcript data enters the cache.
 
-A failed check keeps CPU selected. A runtime GPU disconnect or empty result falls back to Smart for that dictation and resets the preference to CPU. The normal transcript guard still checks every rewrite. A failed validation retains the Smart result. The two test cases cannot guarantee correctness on every prompt. After a firmware fingerprint change or a model/backend revision, rerun the test. If updating llama.cpp, also bump the verified profile in QwenWorker.kt.
+A failed check keeps CPU selected. A runtime GPU disconnect, timeout or empty result switches to CPU and retries the same section once, with up to 12 additional seconds. Cancellation prevents a retry. The benchmark never retries a GPU sample on CPU. The normal transcript guard still checks every rewrite. A failed validation retains the Smart result. The three test cases cannot guarantee correctness on every prompt. After a firmware fingerprint change or a model/backend revision, rerun the test. If updating llama.cpp, also bump the verified profile in QwenWorker.kt.
 
 ## Build
 
@@ -114,7 +114,7 @@ JAVA_TOOL_OPTIONS="-Dhex.typing.library=$PWD/devplus/target/libhextyping.so" \
 
 ## Measure cleanup on the Find X9 Ultra
 
-Run **Test Vulkan** again after updating. The new verification profile tests both prompts with prefill. During recording, only the fixed instructions go into the prepared context. Each dictation consumes that context once. On Adreno 840, Qwen can check up to 16 likely copied tokens in one pass. After a mismatch it discards the unused predictions and shrinks the batch for heavily edited passages. The sampler and transcript checks still apply. Floating-point differences can change the result.
+Run **Test Vulkan** again after updating. The new verification profile tests both prompts with prefill. During recording, only the fixed instructions go into the prepared context. Each dictation consumes that context once. On Adreno 840, prefill runs in chunks of up to 64 tokens. For a short prepared prompt with at most 32 tokens after the fixed prefix, Qwen can check up to 16 likely copied tokens in one pass. Longer sections use single-token decoding to avoid extra GPU logits and cache rollback. After a mismatch it discards the unused predictions and shrinks the batch for heavily edited passages. The sampler and transcript checks still apply. Floating-point differences can change the result.
 
 On Snapdragon 8 Elite Gen 5 (SM8850), Smart requests half precision for 40 large projections when native FP16 is supported. It retains full precision for attention scores, normalization, the classifier heads and decoding. If the graph layout or warm-up fails it retries the original full-precision model.
 
@@ -137,7 +137,7 @@ adb logcat -v raw -T "$(adb shell date +%s).000" -s HexDevPlus:D > optimized.log
 python3 android/devplus/smoke/compare.py Intelligent baseline.log optimized.log
 ```
 
-Check `Smart fp16=true` during optimized startup and `adreno_draft=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and Qwen waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
+Check `Smart fp16=true` during optimized startup and `adreno840=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and Qwen waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
 
 For Linux smoke tests run the following from android/devplus after the release build above. Both precision paths use the same bundled model. Host timings do not predict Android performance.
 

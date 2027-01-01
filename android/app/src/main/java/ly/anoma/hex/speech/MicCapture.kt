@@ -167,6 +167,7 @@ internal class MicCapture(
         val sections = StringBuilder()
         val raw = StringBuilder()
         var sectionNote: String? = null
+        var cleanupNote: String? = null
         var missing = false
         var streamed = false
         // Labs › Dictation sounds, as it was when the dictation started: whether it plays them, the start sound's length
@@ -348,7 +349,8 @@ internal class MicCapture(
             val raw = heard.text ?: error("No speech model result")
             val formatted = if (place == DictationPlace.Keyboard) {
                 SpokenText.format(raw, options) { spoken ->
-                    DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster) { ticket.cancelled }
+                    DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran == RanOn.Faster,
+                        note = { ticket.cleanupNote = it }) { ticket.cancelled }
                 }
             } else SpokenText.format(raw, options)
             if (ticket.cancelled) return
@@ -385,7 +387,9 @@ internal class MicCapture(
                 ticket.sections.isEmpty() -> complete(ticket, "No speech heard")
                 else -> {
                     val message = if (ticket.missing) "Some audio could not be transcribed"
-                        else dictationNote(note, ticket.sectionNote)
+                        else dictationNote(note, ticket.sectionNote) ?: ticket.cleanupNote?.let {
+                            if (ticket.streamed) "Check section cleanup in Dictation settings." else it
+                        }
                     complete(ticket, message, ticket.sections.toString(), ticket.raw.toString(), ticket.written)
                 }
             }
