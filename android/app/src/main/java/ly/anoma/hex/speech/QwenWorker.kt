@@ -2,6 +2,7 @@ package ly.anoma.hex.speech
 
 import android.app.ActivityManager
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
@@ -22,7 +23,7 @@ internal object QwenWorker {
     data class Backend(val enabled: Boolean, val testing: Boolean = false, val note: String = "")
     val backend = MutableStateFlow<Backend?>(null)
     private var gpu: VulkanConnection? = null
-    private val identity get() = "llama-1.3.0-q4-v1/" + android.os.Build.FINGERPRINT
+    private val identity get() = "llama-1.3.0-q4-v2/" + android.os.Build.FINGERPRINT
     private fun prefs(app: Context) = app.getSharedPreferences("qwen-vulkan", Context.MODE_PRIVATE)
 
     @Synchronized fun current(app: Context): Backend = backend.value ?: Backend(
@@ -51,8 +52,11 @@ internal object QwenWorker {
                 if (!enoughMemory(app)) return@runCatching false
                 val remote = VulkanConnection(app).also { gpu = it }
                 VulkanCheck.passes { text, ramble ->
-                    val budget = 90000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
-                    remote.request(TranscriptGuard.prompt(text, ramble), budget) { backend.value !== testing }
+                    fun budget() = 90000 - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)
+                    val prefix = TranscriptGuard.prefix(ramble).encodeToByteArray()
+                    if (remote.request(prefix, budget(), prepare = true) { backend.value !== testing } == null)
+                        return@passes null
+                    remote.request(TranscriptGuard.prompt(text, ramble), budget()) { backend.value !== testing }
                         ?.decodeToString(throwOnInvalidSequence = true)
                 }
             }.getOrDefault(false)
@@ -99,28 +103,40 @@ internal object QwenWorker {
         return true
     }
 
-    private fun ready(app: Context): Boolean {
+    private fun ready(app: Context, prefix: ByteArray? = null): Boolean {
         if (!enoughMemory(app)) return false
         if (current(app).enabled) {
-            if (gpu == null) {
-                val remote = VulkanConnection(app).also { gpu = it }
-                if (remote.request(null, 12000) { !current(app).enabled } == null) {
+            if (gpu == null || prefix != null) {
+                val remote = gpu ?: VulkanConnection(app).also { gpu = it }
+                val ack = remote.request(prefix, 12000, prepare = true) { !current(app).enabled }
+                if (ack == null) {
                     release()
                     select(app, false, "Vulkan could not load the model. Switched to CPU.")
                     return false
                 }
+                val draft = ack.singleOrNull() == '2'.code.toByte()
+                Log.d("HexDevPlus", "Vulkan prefill=${prefix != null} adreno_draft=$draft")
             }
             refreshExpiry()
             return true
         }
         if (gpu != null) release()
         if (!loaded) loaded = QwenNative.load(QwenModel.file(app).absolutePath.encodeToByteArray())
-        if (loaded) refreshExpiry()
+        if (loaded) {
+            refreshExpiry()
+            if (prefix != null) QwenNative.run(prefix, 12000, prepare = true)
+        }
         return loaded
     }
 
-    fun prepare(app: Context) {
-        if (!current(app).testing) worker.execute { runCatching { ready(app) } }
+    fun prepare(app: Context, mode: CleanupMode) {
+        if (!current(app).testing) worker.execute {
+            runCatching {
+                val prefix = if (DevPlusCleanup.baseline(app)) null
+                    else TranscriptGuard.prefix(mode == CleanupMode.Rambler).encodeToByteArray()
+                ready(app, prefix)
+            }
+        }
     }
 
     // Called by MicCapture's background worker. Timeout includes load and queue time.

@@ -26,6 +26,7 @@ internal class VulkanCleanupService : Service() {
             val id = msg.what
             val reply = msg.replyTo ?: return@Handler true
             val input = msg.data.getByteArray("prompt")
+            val prepare = msg.data.getBoolean("prepare")
             val deadline = msg.data.getLong("deadline")
             inference.execute {
                 val output = runCatching {
@@ -34,7 +35,7 @@ internal class VulkanCleanupService : Service() {
                         !QwenNative.load(QwenModel.file(this).absolutePath.encodeToByteArray())) null
                     else if (input == null) byteArrayOf(1)
                     else if (remaining() <= 0) null
-                    else QwenNative.run(input, remaining().coerceIn(1L, 90000L).toInt())
+                    else QwenNative.run(input, remaining().coerceIn(1L, 90000L).toInt(), prepare)
                 }.getOrNull()
                 runCatching {
                     reply.send(Message.obtain(null as Handler?, id).apply {
@@ -79,7 +80,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
         bound = false
     }
 
-    fun request(prompt: ByteArray?, timeout: Long, cancelled: () -> Boolean): ByteArray? {
+    fun request(prompt: ByteArray?, timeout: Long, prepare: Boolean = false, cancelled: () -> Boolean): ByteArray? {
         if (dead || timeout <= 0 || cancelled()) return null
         val deadline = SystemClock.elapsedRealtime() + timeout
         val result = CompletableFuture<ByteArray?>()
@@ -101,6 +102,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
                 data = Bundle().apply {
                     putByteArray("prompt", prompt)
                     putLong("deadline", deadline)
+                    putBoolean("prepare", prepare)
                 }
             })
             while (!dead && !cancelled()) {

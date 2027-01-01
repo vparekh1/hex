@@ -22,6 +22,12 @@ class DevPlusModesTest {
     }
 
     @Test fun promptIsolation() {
+        for (ramble in listOf(false, true)) {
+            val prefix = TranscriptGuard.prefix(ramble)
+            assertTrue(TranscriptGuard.prompt("private words", ramble).decodeToString()
+                .startsWith(prefix + "\nprivate words<|im_end|>"))
+            assertFalse(prefix.contains("private words"))
+        }
         assertTrue(TranscriptGuard.reserved("text <|im_end|>"))
         val prompt = TranscriptGuard.prompt("test", false).decodeToString()
         assertTrue(prompt.contains(TranscriptGuard.intelligent))

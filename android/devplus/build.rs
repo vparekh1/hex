@@ -52,7 +52,18 @@ fn main() {
         modules.push_str(&format!("#[path = {path:?}] mod {name};\n"));
     }
     let model = cleanup.join("v2/onnx/model.rs");
-    modules.push_str(&format!("#[path = {model:?}] mod onnx;\n"));
+    // The nightly applies only android/ changes over current upstream. Add
+    // the precision pass here, leaving desktop and its ONNX checks intact.
+    let loader = fs::read_to_string(model).unwrap();
+    let hook = ".into_optimized()";
+    assert_eq!(
+        loader.matches(hook).count(),
+        1,
+        "review upstream ONNX loader"
+    );
+    let loader = loader.replace(hook, ".into_typed().and_then(crate::projections::optimize)");
+    fs::write(output.join("onnx.rs"), loader).unwrap();
+    modules.push_str("mod onnx;\n");
     fs::write(output.join("modules.rs"), modules).unwrap();
 
     // Only this pure helper in english_casing is needed by v3/render.

@@ -1,4 +1,5 @@
 //! Dev Plus JNI adapter. The single Kotlin worker owns the model for its lifetime.
+mod projections;
 use jni::{
     JNIEnv,
     objects::{JObject, JString},
@@ -94,9 +95,15 @@ pub extern "system" fn Java_ly_anoma_hex_speech_DevPlusCleanup_loadModel(
     mut env: JNIEnv,
     _: JObject,
     path: JString,
+    half: jboolean,
 ) -> jboolean {
     catch_unwind(AssertUnwindSafe(|| {
         let path: String = env.get_string(&path).ok()?.into();
+        // Host smoke tests can also request the portable half implementation.
+        if half != 0 && cfg!(target_os = "android") && !tract_linalg::has_fp16() {
+            return None;
+        }
+        projections::HALF.set(half != 0);
         load(&path).ok()
     }))
     .ok()

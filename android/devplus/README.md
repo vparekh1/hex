@@ -50,3 +50,41 @@ For a Linux JVM smoke test after extracting the model, run from android/devplus 
 cargo build --release --locked
 java smoke/DevPlusCleanup.java "$PWD/target/release/libhexcleanup.so" "$PWD/../app/src/debug/assets/cleanup-v3"
 ```
+
+## Measure cleanup on the Find X9 Ultra
+
+Run **Test Vulkan** again after updating. The new verification profile tests both prompts with prefill. During recording, only the fixed instructions go into the prepared context. Each dictation consumes that context once. On Adreno 840, Qwen can check up to 16 likely copied tokens in one pass. After a mismatch it discards the unused predictions and shrinks the batch for heavily edited passages. The sampler and transcript checks still apply. Floating-point differences can change the result.
+
+On Snapdragon 8 Elite Gen 5 (SM8850), Smart requests half precision for 40 large projections when native FP16 is supported. It retains full precision for attention scores, normalization, the classifier heads and decoding. If the graph layout or warm-up fails it retries the original full-precision model.
+
+Use a debuggable Dev Plus APK with USB debugging and ADB. First run the app and choose a single cleanup mode. Enable the baseline with the following commands while idle. Force-stopping the app also stops its keyboard. Reopen it before testing.
+
+```sh
+adb shell run-as ly.anoma.hex.devplus touch no_backup/cleanup-baseline
+adb shell am force-stop ly.anoma.hex.devplus
+```
+
+Warm up with one dictation. Then capture only timing events with `adb logcat -v raw -T "$(adb shell date +%s).000" -s HexDevPlus:D > baseline.log`. Repeat the same set of at least 20 short and long dictations and stop capture with Ctrl-C. Keep the same speech model, mode, thermal conditions and Vulkan setting. Check the output for changes to meaning, numbers and negations.
+
+Remove the switch and repeat the same warm-up and capture into `optimized.log` with the optimized defaults.
+
+```sh
+adb shell run-as ly.anoma.hex.devplus rm no_backup/cleanup-baseline
+adb shell am force-stop ly.anoma.hex.devplus
+# Reopen Hex and warm up before capturing
+adb logcat -v raw -T "$(adb shell date +%s).000" -s HexDevPlus:D > optimized.log
+python3 android/devplus/smoke/compare.py Intelligent baseline.log optimized.log
+```
+
+Check `Smart fp16=true` during optimized startup and `adreno_draft=true` during Vulkan recording. Substitute Smart or Rambler for Intelligent as appropriate. The script adds Smart and Qwen waits for each accepted rewrite, excluding speech recognition and final keyboard rendering. Compare acceptance rates alongside latency. A fallback is never a successful speedup. Benchmark cold starts separately.
+
+For Linux smoke tests run the following from android/devplus after the release build above. Both precision paths use the same bundled model. Host timings do not predict Android performance.
+
+```sh
+for half in false true; do
+    for bench in false true; do
+        java -Dhalf="$half" -Dbenchmark="$bench" smoke/DevPlusCleanup.java "$PWD/target/release/libhexcleanup.so" "$PWD/../app/src/debug/assets/cleanup-v3"
+    done
+done
+g++ -std=c++17 -O2 smoke/copy_decode.cpp -o /tmp/copy-test && /tmp/copy-test
+```

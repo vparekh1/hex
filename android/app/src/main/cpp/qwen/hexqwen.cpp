@@ -1,5 +1,6 @@
 // CPU and Vulkan builds of Qwen3 run in separate processes. The Kotlin inference worker serializes load, run and release.
 // Each request gets an independent context. Never log a transcript or tokens.
+#include "copy_decode.h"
 #include <jni.h>
 #include <llama.h>
 #include <ggml-backend.h>
@@ -28,13 +29,16 @@ std::string bytes(JNIEnv *env, jbyteArray input) {
 
 void silent(ggml_log_level, const char *, void *) {}
 
-std::string generate(const std::string &prompt, Clock::time_point deadline) {
-    if (!model || prompt.empty() || expired(&deadline)) return {};
-    const auto vocab = llama_model_get_vocab(model);
-    constexpr int context = 2048, batch = 256;
-    std::vector<llama_token> tokens(context);
-    int n = llama_tokenize(vocab, prompt.data(), int(prompt.size()), tokens.data(), context, false, true);
-    if (n <= 0 || n > context - 128) return {};
+constexpr int context = 2048, batch = 256;
+bool adreno840 = false;
+using Context = std::unique_ptr<llama_context, decltype(&llama_free)>;
+// Only a fixed system prompt may be parked between calls. Move the context
+// out before processing any speech, including on cancellation or failure.
+Context prepared(nullptr, llama_free);
+std::vector<llama_token> prefix;
+Clock::time_point deadline; // stable callback address, serialized inference worker
+
+Context create_context() {
     auto settings = llama_context_default_params();
 #ifdef HEX_VULKAN
     // Keep the first Android path conservative. llama.cpp applies its Qualcomm
@@ -46,8 +50,60 @@ std::string generate(const std::string &prompt, Clock::time_point deadline) {
     settings.n_threads = settings.n_threads_batch = 4;
     settings.abort_callback = expired;
     settings.abort_callback_data = &deadline;
-    std::unique_ptr<llama_context, decltype(&llama_free)> ctx(llama_init_from_model(model, settings), llama_free);
+    return Context(llama_init_from_model(model, settings), llama_free);
+}
+
+std::vector<llama_token> tokenize(const std::string &text) {
+    std::vector<llama_token> ids(context);
+    int n = llama_tokenize(llama_model_get_vocab(model), text.data(), int(text.size()),
+                           ids.data(), context, false, true);
+    if (n <= 0 || n > context - 128) return {};
+    ids.resize(n);
+    return ids;
+}
+
+std::string generate(const std::string &prompt, bool prepare) {
+    if (!model || prompt.empty() || expired(&deadline)) return {};
+    const auto vocab = llama_model_get_vocab(model);
+    auto tokens = tokenize(prompt);
+    const int n = int(tokens.size());
+    if (!n) return {};
+    auto ctx = std::move(prepared);
+    int offset = 0;
+    if (ctx && prefix.size() <= tokens.size() &&
+        std::equal(prefix.begin(), prefix.end(), tokens.begin()) &&
+        (prepare || prefix.size() < tokens.size())) {
+        offset = int(prefix.size());
+    } else {
+        ctx.reset();
+        ctx = create_context();
+    }
     if (!ctx) return {};
+    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> work(
+        llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
+    if (!work) return {};
+    auto decode = [&](const llama_token *ids, int count, int position, bool all) {
+        if (expired(&deadline)) return false;
+        llama_batch_ext_clear(work.get());
+        for (int j = 0; j < count; ++j) {
+            const int idx = llama_batch_ext_add_token(work.get(), 0, ids[j]);
+            const llama_pos pos = position + j;
+            if (idx < 0 || !llama_batch_ext_set_pos(work.get(), idx, &pos)) return false;
+            if ((all || j == count - 1) && !llama_batch_ext_set_output_logits(work.get(), idx, true)) return false;
+        }
+        return llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, work.get()) == 0;
+    };
+    for (int i = offset; i < n; i += batch) {
+        if (!decode(tokens.data() + i, std::min(batch, n - i), i, false)) return {};
+    }
+    if (prepare) {
+        llama_synchronize(ctx.get());
+        if (expired(&deadline)) return {};
+        prefix = std::move(tokens);
+        prepared = std::move(ctx);
+        // One-byte preparation acknowledgement. No user data crosses back.
+        return adreno840 ? "2" : "1";
+    }
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
     if (!sampler) return {};
@@ -55,35 +111,35 @@ std::string generate(const std::string &prompt, Clock::time_point deadline) {
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_p(0.9f, 1));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.2f));
     llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(42));
-    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> work(
-        llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
-    if (!work) return {};
-    auto decode = [&](const llama_token *ids, int count, int position) {
-        if (expired(&deadline)) return false;
-        llama_batch_ext_clear(work.get());
-        for (int j = 0; j < count; ++j) {
-            const int idx = llama_batch_ext_add_token(work.get(), 0, ids[j]);
-            const llama_pos pos = position + j;
-            if (idx < 0 || !llama_batch_ext_set_pos(work.get(), idx, &pos)) return false;
+    std::vector<llama_token> draft;
+    if (adreno840 && offset > 0) {
+        const std::string marker = "<|im_start|>user\n";
+        auto begin = prompt.find(marker);
+        auto end = prompt.rfind("<|im_end|>");
+        if (begin != std::string::npos && end != std::string::npos && end > begin + marker.size()) {
+            begin += marker.size();
+            draft = tokenize(prompt.substr(begin, end - begin));
         }
-        return llama_batch_ext_set_output_logits(work.get(), count - 1, true) &&
-            llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, work.get()) == 0;
-    };
-    for (int i = 0; i < n; i += batch) {
-        if (!decode(tokens.data() + i, std::min(batch, n - i), i)) return {};
     }
     std::string result;
-    for (int i = 0; i < std::min(1024, context - n); ++i) {
-        if (expired(&deadline)) return {};
-        auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
-        if (llama_vocab_is_eog(vocab, token)) return result;
+    bool complete = false;
+    auto emit = [&](llama_token token) {
+        if (expired(&deadline)) return false;
+        if (llama_vocab_is_eog(vocab, token)) {
+            complete = true;
+            return false;
+        }
         char piece[512];
         const int length = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        if (length <= 0) return {};
+        if (length <= 0) return false;
         result.append(piece, length);
-        if (result.size() > 16384 || !decode(&token, 1, n + i)) return {};
-    }
-    return {}; // Never paste a partial response.
+        return result.size() <= 16384;
+    };
+    hex::copy_decode(draft, std::min(1024, context - n),
+        [&](int row) { return llama_sampler_sample(sampler.get(), ctx.get(), row); }, emit,
+        [&](const llama_token *ids, int count, int used) { return decode(ids, count, n + used, true); },
+        [&](int used) { return llama_memory_seq_rm(llama_get_memory(ctx.get()), 0, n + used, -1); });
+    return complete ? result : std::string{};
 }
 }
 
@@ -103,6 +159,8 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         auto gpu = ggml_backend_dev_by_name("Vulkan0");
         if (!gpu) return false;
         static ggml_backend_dev_t devices[] = { gpu, nullptr };
+        const std::string device = ggml_backend_dev_description(gpu);
+        adreno840 = device.find("Adreno") != std::string::npos && device.find("840") != std::string::npos;
         params.devices = devices;
         params.split_mode = LLAMA_SPLIT_MODE_NONE;
         params.n_gpu_layers = -1;
@@ -116,10 +174,11 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ly_anoma_hex_speech_QwenNative_run(JNIEnv *env, jobject, jbyteArray prompt, jint millis) {
+Java_ly_anoma_hex_speech_QwenNative_run(JNIEnv *env, jobject, jbyteArray prompt, jint millis, jboolean prepare) {
     try {
         cancelled.store(false);
-        const auto result = generate(bytes(env, prompt), Clock::now() + std::chrono::milliseconds(millis));
+        deadline = Clock::now() + std::chrono::milliseconds(millis);
+        const auto result = generate(bytes(env, prompt), prepare);
         if (result.empty()) return nullptr;
         auto out = env->NewByteArray(jsize(result.size()));
         if (out) env->SetByteArrayRegion(out, 0, jsize(result.size()), reinterpret_cast<const jbyte *>(result.data()));
@@ -132,6 +191,8 @@ Java_ly_anoma_hex_speech_QwenNative_abort(JNIEnv *, jobject) { cancelled.store(t
 
 extern "C" JNIEXPORT void JNICALL
 Java_ly_anoma_hex_speech_QwenNative_release(JNIEnv *, jobject) {
+    prepared.reset();
+    prefix.clear();
     if (model) llama_model_free(model);
     model = nullptr;
 }

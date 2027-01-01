@@ -17,7 +17,7 @@ internal object DevPlusCleanup {
         Thread(null, task, "hex-cleanup-v3", 4L * 1024 * 1024)
     }.apply { removeOnCancelPolicy = true }
 
-    private external fun loadModel(path: String): Boolean
+    private external fun loadModel(path: String, half: Boolean): Boolean
     private external fun runModel(text: String, terms: String, faster: Boolean, casual: Boolean): String?
     private external fun unloadModel()
 
@@ -31,8 +31,11 @@ internal object DevPlusCleanup {
         val app = context.applicationContext
         if (options.cleanupMode == CleanupMode.Standard) return
         worker.execute { ready(app) }
-        if (options.cleanupMode.usesQwen) QwenWorker.prepare(app)
+        if (options.cleanupMode.usesQwen) QwenWorker.prepare(app, options.cleanupMode)
     }
+
+    // Private, debug-only A/B switch. Check on a background worker before load.
+    fun baseline(app: Context) = File(app.noBackupFilesDir, "cleanup-baseline").isFile
 
     private fun ready(app: Context): Boolean {
         return try {
@@ -44,7 +47,13 @@ internal object DevPlusCleanup {
             }
             if (!loaded) {
                 System.loadLibrary("hexcleanup")
-                loaded = loadModel(modelFolder(app).absolutePath)
+                val path = modelFolder(app).absolutePath
+                val soc = android.os.Build.SOC_MODEL
+                val elite = soc.contains("SM8850", ignoreCase = true) ||
+                    soc.contains("8 Elite Gen 5", ignoreCase = true)
+                val half = elite && !baseline(app) && loadModel(path, true)
+                loaded = half || loadModel(path, false)
+                if (loaded) Log.d(tag, "Smart fp16=$half")
                 if (!loaded) Log.w(tag, "Cleanup model refused to load")
             }
             if (loaded) {
@@ -71,8 +80,19 @@ internal object DevPlusCleanup {
               cancelled: () -> Boolean = { false }): String? {
         if (!BuildConfig.DEBUG || text.isBlank() || text.length > 8192) return null
         val app = context.applicationContext
-        return options.cleanupMode.applyTo({ tagText(app, text, options, faster) }) { tagged ->
-            QwenWorker.refine(app, tagged, options.cleanupMode, cancelled)
+        return options.cleanupMode.applyTo({
+            if (cancelled()) null else timed("Smart") { tagText(app, text, options, faster) }
+        }) { tagged ->
+            timed(options.cleanupMode.name) { QwenWorker.refine(app, tagged, options.cleanupMode, cancelled) }
+        }
+    }
+
+    // Time the wait experienced after ASR, including queueing. Never record content.
+    private inline fun timed(stage: String, run: () -> String?): String? {
+        val start = System.nanoTime()
+        return run().also { result ->
+            val ms = (System.nanoTime() - start) / 1_000_000
+            Log.d(tag, "$stage wait_ms=$ms accepted=${result != null}")
         }
     }
 
@@ -83,9 +103,7 @@ internal object DevPlusCleanup {
             runModel(text, terms, faster, options.style == Style.Casual)
         }
         return try {
-            future.get(2200, TimeUnit.MILLISECONDS).also {
-                Log.d(tag, if (it == null) "Using rule fallback" else "CleanupTagger v3.1 completed")
-            }
+            future.get(2200, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             future.cancel(false)
             Log.w(tag, "Cleanup timed out")
