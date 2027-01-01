@@ -3,19 +3,28 @@ package ly.anoma.hex.keyboard
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.inputmethod.EditorInfo
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import ly.anoma.hex.R
+import java.io.File
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /** Inside the existing IME menu. Search keys never enter the host editor. */
 internal class GifPage(private val ime: HexKeyboard, private val body: LinearLayout, private val close: () -> Unit) {
+    private companion object {
+        val network = Executors.newFixedThreadPool(3) { Thread(it, "Hex Tenor") }
+    }
     private val app = ime.applicationContext
     private val context = body.context
     private fun dp(n: Int) = (context.resources.displayMetrics.density * n).roundToInt()
+    private var editor: EditorInfo? = null
+    private var results: List<TenorGif>? = null
+    private var busy = false
     private var category = "All"
     private var offset = 0
     private var query = ""
@@ -27,16 +36,17 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
     fun open() {
         release()
         val request = generation
-        val editor = ime.currentInputEditorInfo
+        editor = ime.currentInputEditorInfo
         if (!GifLibrary.accepts(editor)) {
             body.addView(label("This app doesn’t accept GIFs here."))
             return
         }
+        if (ime.feedback.tenorGifs) category = "Tenor"
         body.addView(label("Loading GIFs…"))
         GifLibrary.io.execute {
             val items = runCatching { GifLibrary.all(app) }.getOrDefault(emptyList())
             body.post {
-                if (request == generation && ime.currentInputEditorInfo === editor && allowed()) {
+                if (current(request)) {
                     catalog = items
                     render()
                 }
@@ -44,9 +54,12 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         }
     }
 
-    private fun allowed() = ime.imageField && ime.feedback.gifKeyboard
+    private fun allowed() = ime.imageField && ime.feedback.gifKeyboard && editor === ime.currentInputEditorInfo
+    private fun current(request: Int) = request == generation && allowed()
+    private fun online(request: Int) = current(request) && ime.feedback.tenorGifs
     private fun stop() {
         generation++
+        busy = false
         playing.forEach { it.stop() }
         playing.clear()
         body.removeAllViews()
@@ -54,6 +67,8 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
 
     fun release() {
         stop()
+        editor = null
+        results = null
         category = "All"
         offset = 0
         query = ""
@@ -75,53 +90,85 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             }
             if (click != null) {
                 isFocusable = true
-                setOnClickListener { click() }
+                val request = generation
+                setOnClickListener { if (current(request)) click() }
             }
         }
+
+    private fun show(group: String, term: String = "", editing: Boolean = false) {
+        category = group
+        query = term
+        search = editing
+        results = null
+        offset = 0
+        render()
+    }
 
     private fun render() {
         stop()
         if (!allowed()) return
         (body.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
-        val saved = GifLibrary.list(app, "Saved")
+        val remote = category == "Tenor"
         val tabs = LinearLayout(context)
         body.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(tabs)
         })
-        tabs.addView(label(if (search) "Done" else "Search", search) {
-            search = !search
-            category = "All"
-            offset = 0
-            render()
-        })
-        if (search || query.isNotEmpty()) {
-            tabs.addView(label(query.ifEmpty { "Find a GIF" }, true) { query = ""; offset = 0; render() })
-            tabs.addView(label("⌫") { query = query.dropLast(1); offset = 0; render() })
-        }
         if (search) {
-            for (letters in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")) {
+            tabs.addView(label("Cancel") { show(category) })
+            val display = label(query.ifEmpty { if (remote) "Search Tenor" else "Search offline" }, true)
+            tabs.addView(display)
+            fun edit(text: String) {
+                query = text.take(Tenor.MAX_QUERY)
+                display.text = query.ifEmpty { if (remote) "Search Tenor" else "Search offline" }
+            }
+            for (keys in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")) {
                 val row = LinearLayout(context)
-                for (key in letters) row.addView(label(key.toString()) {
-                    query = (query + key).take(24)
-                    offset = 0
-                    render()
-                }.apply { setPadding(0, 0, 0, 0) }, LinearLayout.LayoutParams(0, dp(36), 1f))
+                for (key in keys) row.addView(label(key.toString()) { edit(query + key) }.apply {
+                    setPadding(0, 0, 0, 0)
+                }, LinearLayout.LayoutParams(0, dp(36), 1f))
                 body.addView(row)
             }
-        } else for (group in listOf("All", "Recent", "Saved", "Mine", "Joy", "Reply", "Love", "Mood")) {
-            tabs.addView(label(group, category == group && query.isEmpty()) {
-                category = group
-                query = ""
-                offset = 0
-                render()
+            body.addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                addView(label("Clear") { edit("") })
+                addView(label("Space") { if (query.isNotEmpty() && !query.endsWith(' ')) edit("$query ") })
+                addView(label("⌫") { edit(query.dropLast(1)) })
+                addView(label(if (remote) "Search Tenor" else "Find", true) { show(category, query.trim()) })
+            })
+            return
+        }
+        if (!remote || ime.feedback.tenorGifs) {
+            tabs.addView(label(if (query.isEmpty()) "Search" else "⌕ " + query.take(16), query.isNotEmpty()) {
+                show(if (remote) "Tenor" else "All", query, true)
             })
         }
+        for (group in listOf("Tenor", "All", "Recent", "Saved", "Mine", "Joy", "Reply", "Love", "Mood")) {
+            tabs.addView(label(if (group == "All") "Offline" else group, category == group && query.isEmpty()) { show(group) })
+        }
+        if (remote) {
+            if (!ime.feedback.tenorGifs) {
+                body.addView(label("Tenor receives your GIF searches and image requests. You can turn this off in Labs."))
+                body.addView(label("Enable Tenor GIFs", true) {
+                    ime.feedback.tenorGifs = true
+                    show("Tenor")
+                })
+                return
+            }
+            body.addView(label("Powered by Tenor"))
+            if (results == null) {
+                fetchResults()
+                return
+            }
+        }
+        val sources = results.orEmpty().associateBy { it.id }
         val items = when (category) {
-            "All" -> catalog
+            "Tenor" -> sources.values.map { Reaction(it.id, it.title, "Tenor") }
+            "All" -> catalog.filter { it.matches(query) }
             "Saved", "Recent" -> GifLibrary.list(app, category).mapNotNull { id -> catalog.find { it.id == id } }
             else -> catalog.filter { it.category == category }
-        }.filter { it.matches(query) }
+        }
+        val saved = GifLibrary.list(app, "Saved")
         if (offset >= items.size) offset = 0
         if (items.isEmpty()) body.addView(label(when (category) {
             "Saved" -> "Hold a GIF to save it."
@@ -141,7 +188,7 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                 val item = batch.getOrNull(index) ?: continue
                 view.contentDescription = item.title + if (item.id in saved) ", saved" else ""
                 view.isFocusable = true
-                load(item, view)
+                load(item, view, sources[item.id])
             }
         }
         val footer = LinearLayout(context).apply { gravity = Gravity.CENTER }
@@ -151,38 +198,107 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         body.addView(footer)
     }
 
-    private fun load(item: Reaction, view: ImageView) {
+    private fun fetchResults() {
         val request = generation
-        val editor = ime.currentInputEditorInfo
-        GifLibrary.io.execute {
-            if (request != generation) return@execute
-            val (file, animation) = runCatching {
-                val file = GifLibrary.file(app, item.id)
-                file to GifLibrary.preview(file)
-            }.getOrNull() ?: return@execute
+        val term = query
+        val status = label("Loading GIFs…")
+        body.addView(status)
+        network.execute {
+            val found = runCatching { Tenor.search(term) { request == generation } }.getOrNull()
             body.post {
-                if (request != generation || !allowed() || ime.currentInputEditorInfo !== editor) return@post
-                playing.add(animation)
-                view.setImageDrawable(animation)
-                animation.start()
-                view.setOnLongClickListener {
-                    if (allowed()) {
-                        GifLibrary.mark(app, item.id, true)
-                        val saved = item.id in GifLibrary.list(app, "Saved")
-                        Toast.makeText(context, if (saved) "GIF saved" else "GIF unsaved", Toast.LENGTH_SHORT).show()
-                        render()
-                    }
-                    true
-                }
-                view.setOnClickListener {
-                    if (request != generation || !allowed() || ime.currentInputEditorInfo !== editor) return@setOnClickListener
-                    if (GifLibrary.send(app, file, editor, ime.currentInputConnection)) {
-                        GifLibrary.mark(app, item.id, false)
-                        ime.engine.pasted()
-                        close()
-                    } else Toast.makeText(context, "This app couldn’t insert the GIF.", Toast.LENGTH_SHORT).show()
+                if (!online(request)) return@post
+                if (found == null) {
+                    status.text = "Couldn’t load Tenor. Offline GIFs are still available."
+                    body.addView(label("Retry", true) { render() })
+                } else {
+                    results = found
+                    render()
                 }
             }
         }
+    }
+
+    private fun load(item: Reaction, view: ImageView, remote: TenorGif?) {
+        val request = generation
+        val cached = remote == null || catalog.any { it.id == item.id }
+        val worker = if (cached) GifLibrary.io else network
+        view.setImageResource(android.R.drawable.ic_menu_gallery)
+        worker.execute {
+            if (request != generation) return@execute
+            var file: File? = null
+            var bytes: ByteArray? = null
+            val animation = runCatching {
+                if (remote == null || cached) {
+                    GifLibrary.preview(GifLibrary.file(app, item.id).also { file = it })
+                } else {
+                    val preview = Tenor.download(remote.preview, true) { request == generation }
+                    if (remote.full == remote.preview) bytes = preview
+                    GifLibrary.preview(preview)
+                }
+            }.getOrNull()
+            body.post {
+                if (!current(request) || remote != null && !online(request)) return@post
+                if (animation == null) {
+                    view.contentDescription = "Retry loading " + item.title
+                    view.setImageResource(android.R.drawable.ic_popup_sync)
+                    view.setOnClickListener {
+                        if (current(request) && (remote == null || online(request))) {
+                            view.contentDescription = item.title
+                            view.setOnClickListener(null)
+                            load(item, view, remote)
+                        }
+                    }
+                    return@post
+                }
+                playing.add(animation)
+                view.setImageDrawable(animation)
+                animation.start()
+                fun select(save: Boolean) {
+                    if (busy || !current(request) || remote != null && !online(request)) return
+                    val local = file
+                    if (local != null) commit(item, local, save)
+                    else if (remote != null) download(item, remote, bytes, save, view)
+                }
+                view.setOnLongClickListener { select(true); true }
+                view.setOnClickListener { select(false) }
+            }
+        }
+    }
+
+    private fun download(item: Reaction, remote: TenorGif, preview: ByteArray?, save: Boolean, view: ImageView) {
+        val request = generation
+        busy = true
+        view.alpha = 0.45f
+        network.execute {
+            val bytes = runCatching { preview ?: Tenor.download(remote.full, false) { request == generation } }.getOrNull()
+            GifLibrary.io.execute {
+                val file = if (bytes != null && request == generation)
+                    runCatching { GifLibrary.store(app, item.id, bytes) }.getOrNull() else null
+                body.post {
+                    if (!current(request)) return@post
+                    busy = false
+                    view.alpha = 1f
+                    if (!online(request)) return@post
+                    if (file != null) commit(item, file, save)
+                    else Toast.makeText(context, "Couldn’t load GIF. Try again.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun commit(item: Reaction, file: File, save: Boolean) {
+        if (save) {
+            GifLibrary.mark(app, item.id, true, item.title)
+            val saved = item.id in GifLibrary.list(app, "Saved")
+            val retained = (GifLibrary.list(app, "Saved") + GifLibrary.list(app, "Recent")).toSet()
+            catalog = catalog.filter { it.category != "Tenor" || it.id in retained }
+            if (saved && catalog.none { it.id == item.id }) catalog = catalog + item
+            Toast.makeText(context, if (saved) "GIF saved" else "GIF unsaved", Toast.LENGTH_SHORT).show()
+            render()
+        } else if (GifLibrary.send(app, file, editor, ime.currentInputConnection)) {
+            GifLibrary.mark(app, item.id, false, item.title)
+            ime.engine.pasted()
+            close()
+        } else Toast.makeText(context, "This app couldn’t insert the GIF.", Toast.LENGTH_SHORT).show()
     }
 }
