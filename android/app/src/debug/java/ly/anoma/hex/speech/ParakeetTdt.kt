@@ -8,7 +8,7 @@ import java.nio.FloatBuffer
 import java.nio.IntBuffer
 
 /** Greedy token-and-duration decoding. A blank consumes time without updating the LSTM. */
-internal fun tdtTokens(frames: Int, predict: (Int) -> Unit, join: (Int) -> FloatArray): List<Int> {
+internal fun tdtTokens(frames: Int, bias: ParakeetBias? = null, predict: (Int) -> Unit, join: (Int) -> FloatArray): List<Int> {
     val tokens = ArrayList<Int>()
     var frame = 0
     var symbols = 0
@@ -21,6 +21,7 @@ internal fun tdtTokens(frames: Int, predict: (Int) -> Unit, join: (Int) -> Float
         var step = 0
         for (i in 1..4) if (scores[8193 + i] > scores[8193 + step]) step = i
         check(scores[best].isFinite() && scores[8193 + step].isFinite())
+        best = bias?.choose(scores, best) ?: best
         if (best != 8192) {
             tokens.add(best)
             predict(best)
@@ -51,6 +52,7 @@ internal class ParakeetTdt(
     session: (String) -> OrtSession,
 ) : Closeable {
     private val features = ParakeetFeatures()
+    private val normalized = pieces.map(ParakeetBias::normalize)
     private val encoder = session("encoder")
     private val decoder: OrtSession
     private val joint: OrtSession
@@ -104,13 +106,8 @@ internal class ParakeetTdt(
         val prediction = FloatArray(640)
         val frame = FloatArray(640)
         val logits = FloatArray(8198)
-        // Conservative bias for close whole-word alternatives. Never force a
-        // replacement or turn a blank into a word. Do not retain field context.
-        val terms = hints.take(64).mapTo(HashSet()) { " " + it.lowercase() }
-        val preferred = if (terms.isEmpty()) emptyList() else pieces.indices.filter {
-            pieces[it].startsWith(' ') && pieces[it].lowercase() in terms
-        }
-        val ids = tdtTokens(count / 8, predict = { token ->
+        val bias = if (hints.isEmpty()) null else ParakeetBias(normalized, hints)
+        val ids = tdtTokens(count / 8, bias, predict = { token ->
             indices(intArrayOf(token)).use { id ->
                 tensor(hidden, 2, 1, 640).use { h ->
                     tensor(cell, 2, 1, 640).use { c ->
@@ -129,7 +126,6 @@ internal class ParakeetTdt(
                     joint.run(mapOf("enc_frame" to enc, "dec_out" to dec)).use { it.read("logits", logits) }
                 }
             }
-            for (id in preferred) if (logits[id] > logits[8192]) logits[id] += 0.45f
             logits
         })
         return ids.joinToString("") { pieces[it] }.trim()

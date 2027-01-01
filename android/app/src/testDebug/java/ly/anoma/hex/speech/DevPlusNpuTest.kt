@@ -24,7 +24,7 @@ class DevPlusNpuTest {
         var n = 0
         val visits = mutableListOf<Int>()
         val updates = mutableListOf<Int>()
-        val result = tdtTokens(6, { updates.add(it) }) { frame ->
+        val result = tdtTokens(6, predict = { updates.add(it) }) { frame ->
             visits.add(frame)
             val step = n++
             FloatArray(8198).apply {
@@ -35,7 +35,7 @@ class DevPlusNpuTest {
         assertEquals(listOf(0, 1, 1, 4), visits)
         assertEquals(listOf(0, 542, 817), updates)
         assertEquals(listOf(542, 817), result)
-        assertEquals(10, tdtTokens(1, {}) { FloatArray(8198) }.size)
+        assertEquals(10, tdtTokens(1, predict = {}) { FloatArray(8198) }.size)
     }
 
     @Test fun probeRequiresBothPhrasesAndNegation() {

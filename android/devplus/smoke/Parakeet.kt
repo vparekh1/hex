@@ -35,6 +35,10 @@ fun main(args: Array<String>) {
         println("::notice::Bundled test clip output " + result.take(250).replace(Regex("[^a-zA-Z .',?!]"), "_"))
         println("::notice::Opening four seconds " + it.transcribe(pcm.copyOf(64000)).take(100).replace(Regex("[^a-zA-Z .',?!]"), "_"))
         check(passesParakeetProbe(result)) { "Fixed speech clip failed the transcription check" }
+        val phrases = listOf("Jai Shri Krishna", "Cloudflare", "Bhagvad Gita", "fellow Americans") +
+            List(252) { index -> "sample phrase " + ('a' + index / 26) + ('a' + index % 26) }
+        check(passesParakeetProbe(it.transcribe(pcm, phrases))) { "The 256 phrases changed the test clip meaning" }
+        println("::notice::Parakeet passed with 256 dynamic hints")
         println("::notice::Parakeet passed the 11-second transcription check with the v3 vocabulary")
     }
 }
