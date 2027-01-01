@@ -1,13 +1,37 @@
 {
-  "version": "0.2.4-dev-plus.2",
-  "source": "c072a864c637d33f7b8cf59216193f51025fd98e",
-  "plus": "a5f0cc9d481757c1f8392a38eeae0d2bac998f03",
-  "run_id": 53037707683,
-  "run_number": 2,
-  "artifact_id": 18360945542,
-  "sha256": "5d41d570189f7436bb77bcd7ab335b4858205cdf98cf54fbba1ef21700fe36f2",
-  "created_at": "2026-12-31T21:11:17Z",
-  "expires_at": "2027-01-14T21:11:15Z",
-  "download": "https://github.com/vparekh1/hex/actions/runs/53037707683/artifacts/18360945542",
-  "changes": []
+  "version": "0.2.4-dev-plus.3",
+  "source": "256f9a2f06dc97c67f489e36769eea037509068e",
+  "previous": "c072a864c637d33f7b8cf59216193f51025fd98e",
+  "plus": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
+  "previous_plus": "a5f0cc9d481757c1f8392a38eeae0d2bac998f03",
+  "inputs": "abfd7e6bb5c250c77e5592baf51158fbde84848954c84a4ff88bed7e0e068a38",
+  "previous_inputs": null,
+  "run_id": 53060232873,
+  "nightly_number": 4,
+  "run_number": 3,
+  "artifact_id": 18369747951,
+  "version_code": 8,
+  "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
+  "first_stable": true,
+  "download": "https://github.com/vparekh1/hex/actions/runs/53060232873/artifacts/18369747951",
+  "sha256": "9a0785436a76acc651c6e95dc529451cd4bcbfce190b48a03d6e214f835bd85c",
+  "created_at": "2027-01-01T00:24:08Z",
+  "expires_at": "2027-01-15T00:24:05Z",
+  "changes": [
+    {
+      "repository": "anomalyco/hex",
+      "commit": "c4eba137e8fc9dfcc7c1daa6dbbfae9d15fb65a7",
+      "title": "fix(android): stop Whisper writing em dashes in English dictation (#5008) (#5014)"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
+      "title": "Enable tested Vulkan offload for Dev Plus Qwen on Adreno with isolated CPU fallback"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "f56d38b637724d9c6331f8b131aeccd74533fd45",
+      "title": "Add four keyboard cleanup modes with offline Qwen3-1.7B and port iOS transcript validation"
+    }
+  ]
 }
