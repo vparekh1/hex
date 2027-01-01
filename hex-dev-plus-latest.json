@@ -1,28 +1,33 @@
 {
-  "version": "0.2.4-dev-plus.13",
+  "version": "0.2.4-dev-plus.14",
   "source": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
   "previous": "7c3c0e2298e47d438eba61ae413ba1beb3980997",
-  "plus": "9a0a7264d57b9ac43c8cd1f1f464a18b8f9b05e0",
-  "previous_plus": "b796f34396d812289434bc93aee8bba0cec2b6f0",
-  "inputs": "1d1d1a38b68cbea672ed262d029486b6a45c1fff99791c955f69a989fc476d69",
-  "previous_inputs": "543ad9e0b3d828e789545508343dd8785c7ab79c5f6107e31eb1dc6f0c84582e",
-  "run_id": 53095852729,
-  "nightly_number": 15,
-  "run_number": 13,
-  "artifact_id": 18383799220,
-  "version_code": 18,
+  "plus": "f4179fdde4774a646aab5242c5c618c929ba4fb9",
+  "previous_plus": "9a0a7264d57b9ac43c8cd1f1f464a18b8f9b05e0",
+  "inputs": "87eacac34911f17a9d3e293bf4f87670922d10a0216276a0290b38486a989eb3",
+  "previous_inputs": "1d1d1a38b68cbea672ed262d029486b6a45c1fff99791c955f69a989fc476d69",
+  "run_id": 53097471399,
+  "nightly_number": 17,
+  "run_number": 14,
+  "artifact_id": 18384309664,
+  "version_code": 19,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53095852729/artifacts/18383799220",
-  "sha256": "39132cd95d114baa1b8b105d84810f7739b8327e383c9b4e033e1ec5ab413b16",
-  "created_at": "2027-01-01T05:56:59Z",
-  "expires_at": "2027-01-15T05:56:56Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53097471399/artifacts/18384309664",
+  "sha256": "53bdd95960e9aafb5a2c8ae55fccc48ca859b7a18da5d974d02f9e05569e4102",
+  "created_at": "2027-01-01T06:12:00Z",
+  "expires_at": "2027-01-15T06:11:57Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "9a0a7264d57b9ac43c8cd1f1f464a18b8f9b05e0",
-      "title": "Rank English current-word alternatives with HexTypingLM and review rejected corrections"
+      "commit": "f4179fdde4774a646aab5242c5c618c929ba4fb9",
+      "title": "Bound Adreno GPU work, verify a full Rambler section and recover failed Vulkan dictations on CPU"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "436778cbddf06cdad57b72e761d222839bc40a81",
+      "title": "Let a long press remove a confirmed personal dictionary entry from the keyboard"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-18-18383799220/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-19-18384309664/Hex-Dev-Plus.apk"
 }
