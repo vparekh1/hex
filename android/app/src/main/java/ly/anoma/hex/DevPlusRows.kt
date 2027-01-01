@@ -20,14 +20,14 @@ import ly.anoma.hex.typing.TypingBenchmark
     val selected = remember(revision) { speech.cleanupMode }
     var expanded by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val download by QwenModel.state.collectAsState()
-    val status by QwenWorker.status.collectAsState()
-    val installed = remember(download) { QwenModel.installed(app) }
-    val partial = remember(download) { QwenModel.partialSize(app) > 0 }
+    val download by S1Model.state.collectAsState()
+    val status by S1Worker.status.collectAsState()
+    val installed = remember(download) { S1Model.installed(app) }
+    val partial = remember(download) { S1Model.partialSize(app) > 0 }
     val detail = when {
         !clean -> "Enable cleanup for English dictation to use this mode."
         style == Style.Verbatim -> "Verbatim skips cleanup. Choose another style to use this mode."
-        selected.usesQwen && !installed -> "Using Smart until you download Qwen below."
+        selected.usesS1 && !installed -> "Using Smart until you download S1-mini below."
         else -> "English keyboard dictation only. " + selected.description
     }
     Entry("Keyboard cleanup", detail, selected.name, { expanded = !expanded }, noteLines = 4)
@@ -40,35 +40,35 @@ import ly.anoma.hex.typing.TypingBenchmark
             }, noteLines = 4)
         }
     }
-    if (selected.usesQwen || installed || partial || download.busy || expanded) {
+    if (selected.usesS1 || installed || partial || download.busy || expanded) {
         Rule()
         when {
-            download.busy -> Entry("Qwen3-1.7B", download.note, "Pause", QwenModel::pause)
+            download.busy -> Entry("S1-mini by Superwhisper", download.note, "Pause", S1Model::pause, titleLines = 3)
             installed -> {
-                Entry("Qwen3-1.7B", "Verified 4-bit model. Runs on this device. " + status,
-                    if (confirm) "Cancel" else "Remove", { confirm = !confirm }, noteLines = Int.MAX_VALUE)
-                val running by QwenWorker.benchmark.collectAsState()
-                val state by QwenWorker.backend.collectAsState()
-                val backend = state ?: remember(app) { QwenWorker.current(app) }
+                Entry("S1-mini by Superwhisper", "Verified 6-bit model. Runs on this device. " + status,
+                    if (confirm) "Cancel" else "Remove", { confirm = !confirm }, titleLines = 3, noteLines = Int.MAX_VALUE)
+                val running by S1Worker.benchmark.collectAsState()
+                val state by S1Worker.backend.collectAsState()
+                val backend = state ?: remember(app) { S1Worker.current(app) }
                 Rule()
                 when {
-                    running != null -> Entry(if (backend.enabled) "Qwen on Vulkan" else "Qwen on CPU",
+                    running != null -> Entry(if (backend.enabled) "S1-mini on Vulkan" else "S1-mini on CPU",
                         "Dictation uses Smart during the test. Your selection stays the same.", noteLines = 4)
                     backend.testing -> {
-                        val progress by QwenWorker.testStatus.collectAsState()
+                        val progress by S1Worker.testStatus.collectAsState()
                         Entry("Testing Vulkan", "$progress\nAllow up to 5 minutes. Dictation uses Smart during the test.",
-                            "Cancel", { QwenWorker.useCpu(app) }, noteLines = Int.MAX_VALUE)
+                            "Cancel", { S1Worker.useCpu(app) }, noteLines = Int.MAX_VALUE)
                     }
-                    backend.enabled -> Entry("Qwen on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
-                        "Use CPU", { QwenWorker.useCpu(app) }, noteLines = Int.MAX_VALUE)
-                    else -> Entry("Qwen on CPU", backend.note.ifBlank { "Allow up to 5 minutes. Two short checks and a full 70-word section must pass." },
-                        "Test Vulkan", { QwenWorker.test(app) }, noteLines = Int.MAX_VALUE)
+                    backend.enabled -> Entry("S1-mini on Vulkan", backend.note.ifBlank { "Using the GPU for Intelligent and Rambler." },
+                        "Use CPU", { S1Worker.useCpu(app) }, noteLines = Int.MAX_VALUE)
+                    else -> Entry("S1-mini on CPU", backend.note.ifBlank { "CPU recommended. Avoid Vulkan if your screen has gone black during GPU use." },
+                        "Test Vulkan", { S1Worker.test(app) }, noteLines = Int.MAX_VALUE)
                 }
                 if (!backend.testing) {
-                    for (kind in QwenWorker.Benchmark.entries) {
+                    for (kind in S1Worker.Benchmark.entries) {
                         val result by kind.result.collectAsState()
-                        val compare = kind == QwenWorker.Benchmark.Compare
-                        val title = if (compare) "Qwen CPU vs Vulkan" else "Qwen CPU benchmark"
+                        val compare = kind == S1Worker.Benchmark.Compare
+                        val title = if (compare) "S1-mini CPU vs Vulkan" else "S1-mini CPU benchmark"
                         Rule()
                         val needsVulkan = compare && !backend.enabled
                         val note = when {
@@ -83,9 +83,9 @@ import ly.anoma.hex.typing.TypingBenchmark
                             else -> "Test"
                         }
                         val action: (() -> Unit)? = when {
-                            running == kind -> QwenWorker::cancelBenchmark
+                            running == kind -> S1Worker::cancelBenchmark
                             running != null || needsVulkan -> null
-                            else -> { { QwenWorker.startBenchmark(app, kind) } }
+                            else -> { { S1Worker.startBenchmark(app, kind) } }
                         }
                         Entry(title, note, label, action, titleLines = 2, noteLines = Int.MAX_VALUE)
                     }
@@ -93,16 +93,16 @@ import ly.anoma.hex.typing.TypingBenchmark
                 if (confirm) {
                     Rule()
                     Entry("Remove model?", "Intelligent and Rambler will fall back to Smart.",
-                        "Remove", { confirm = false; QwenModel.remove(app) }, noteLines = 3)
+                        "Remove", { confirm = false; S1Model.remove(app) }, noteLines = 3)
                 }
             }
             else -> {
-                Entry("Qwen3-1.7B", "1.11 GB from Unsloth on Hugging Face. Apache 2.0. Use Wi-Fi. " +
+                Entry("S1-mini by Superwhisper", "623 MB from GitHub. Q6_K by tjmehta. Apache 2.0 with a naming term. Use Wi-Fi. " +
                     "Dictation stays on device. " + download.note,
-                    if (partial) "Resume" else "Download", { QwenModel.download(app) }, noteLines = 7)
+                    if (partial) "Resume" else "Download", { S1Model.download(app) }, titleLines = 3, noteLines = 9)
                 if (partial) {
                     Rule()
-                    Entry("Partial download", value = "Delete", action = { QwenModel.remove(app) })
+                    Entry("Partial download", value = "Delete", action = { S1Model.remove(app) })
                 }
             }
         }

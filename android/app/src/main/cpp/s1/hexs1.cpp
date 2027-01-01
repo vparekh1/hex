@@ -1,4 +1,4 @@
-// CPU and Vulkan builds of Qwen3 run in separate processes. The Kotlin inference worker serializes load, run and release.
+// CPU and Vulkan builds of S1-mini run in separate processes. The Kotlin inference worker serializes load, run and release.
 // Each request gets an independent context. Never log a transcript or tokens.
 #include "copy_decode.h"
 #include <jni.h>
@@ -123,23 +123,19 @@ std::string generate(const std::string &prompt, bool prepare) {
     std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(
         llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
     if (!sampler) return {};
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_k(20));
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_top_p(0.9f, 1));
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_temp(0.2f));
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_dist(42));
+    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
     std::vector<llama_token> draft;
-    // Short copy checks work on the 840. For real sections, avoid requesting
-    // logits for up to 16 tokens and rolling the GPU cache back on each edit.
-    // An empty draft uses the ordinary single-token sampler.
-    if (adreno840 && offset > 0 && n - offset <= 32) {
-        const std::string marker = "<|im_start|>user\n";
-        auto begin = prompt.find(marker);
-        auto end = prompt.rfind("<|im_end|>");
-        if (begin != std::string::npos && end != std::string::npos && end > begin + marker.size()) {
-            begin += marker.size();
-            draft = tokenize(prompt.substr(begin, end - begin));
+#ifndef HEX_VULKAN
+    // Check runs of unchanged input in one CPU pass. Only the tokens S1-mini
+    // would actually emit are accepted. Never draft from the control line.
+    if (offset > 0) {
+        const auto begin = prompt.find("]\n", prompt.find("<|im_start|>user\n"));
+        const auto end = prompt.rfind("<|im_end|>");
+        if (begin != std::string::npos && end != std::string::npos && end > begin + 2) {
+            draft = tokenize(prompt.substr(begin + 2, end - begin - 2));
         }
     }
+#endif
     std::string result;
     bool complete = false;
     auto emit = [&](llama_token token) {
@@ -164,7 +160,7 @@ std::string generate(const std::string &prompt, bool prepare) {
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) {
+Java_ly_anoma_hex_speech_S1Native_load(JNIEnv *env, jobject, jbyteArray path) {
     try {
         if (model) return true;
         HEX_STAGE("Initializing the Vulkan driver");
@@ -185,7 +181,6 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         static ggml_backend_dev_t devices[] = { gpu, nullptr };
         const std::string device = ggml_backend_dev_description(gpu);
         adreno840 = device.find("Adreno") != std::string::npos && device.find("840") != std::string::npos;
-        hexvk::stats.adreno840 = adreno840;
         params.devices = devices;
         params.split_mode = LLAMA_SPLIT_MODE_NONE;
         params.n_gpu_layers = -1;
@@ -193,17 +188,17 @@ Java_ly_anoma_hex_speech_QwenNative_load(JNIEnv *env, jobject, jbyteArray path) 
         params.n_gpu_layers = 0;
 #endif
         params.load_mode = LLAMA_LOAD_MODE_MMAP;
-        HEX_STAGE("Loading Qwen into GPU memory");
+        HEX_STAGE("Loading S1-mini into GPU memory");
         model = llama_model_load_from_file(bytes(env, path).c_str(), params);
 #ifdef HEX_VULKAN
-        if (!model) hexvk::stats.error = "Could not load Qwen into GPU memory";
+        if (!model) hexvk::stats.error = "Could not load S1-mini into GPU memory";
 #endif
         return model != nullptr;
     } catch (...) { return false; }
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
-Java_ly_anoma_hex_speech_QwenNative_run(JNIEnv *env, jobject, jbyteArray prompt, jint millis, jboolean prepare) {
+Java_ly_anoma_hex_speech_S1Native_run(JNIEnv *env, jobject, jbyteArray prompt, jint millis, jboolean prepare) {
     try {
         HEX_STAGE("Tokenizing the input");
         cancelled.store(false);
@@ -217,10 +212,10 @@ Java_ly_anoma_hex_speech_QwenNative_run(JNIEnv *env, jobject, jbyteArray prompt,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_ly_anoma_hex_speech_QwenNative_abort(JNIEnv *, jobject) { cancelled.store(true); }
+Java_ly_anoma_hex_speech_S1Native_abort(JNIEnv *, jobject) { cancelled.store(true); }
 
 extern "C" JNIEXPORT void JNICALL
-Java_ly_anoma_hex_speech_QwenNative_release(JNIEnv *, jobject) {
+Java_ly_anoma_hex_speech_S1Native_release(JNIEnv *, jobject) {
     prepared.reset();
     prefix.clear();
     if (model) llama_model_free(model);
@@ -229,7 +224,7 @@ Java_ly_anoma_hex_speech_QwenNative_release(JNIEnv *, jobject) {
 
 #ifdef HEX_VULKAN
 extern "C" JNIEXPORT void JNICALL
-Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteArray path, jboolean probe) {
+Java_ly_anoma_hex_speech_S1Native_configureVulkan(JNIEnv *env, jobject, jbyteArray path, jboolean probe) {
     // Runs on the serialized inference thread, before backend initialization.
     auto &s = hexvk::stats;
     if (s.dir.empty() && !model) s.dir = bytes(env, path);
@@ -237,21 +232,19 @@ Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteA
     s.error = nullptr;
     s.pipelineError("", 0);
     s.retries = 0;
-    s.q4kMatmul = false;
     s.compiled = s.hits = s.writes = 0;
     s.phase = "Starting Vulkan";
 }
 
 // Only fixed labels and aggregate counts cross IPC. Never return driver log lines.
 extern "C" JNIEXPORT jstring JNICALL
-Java_ly_anoma_hex_speech_QwenNative_vulkanStatus(JNIEnv *env, jobject) {
+Java_ly_anoma_hex_speech_S1Native_vulkanStatus(JNIEnv *env, jobject) {
     auto &s = hexvk::stats;
     const char *error = s.error.load();
     std::string phase = error ? error : s.busy ? "Compiling shaders" : s.phase.load();
     const auto failure = s.pipelineFailure();
     if (!failure.empty()) phase = failure;
     if (s.retries) phase += ". Compatibility retries " + std::to_string(s.retries.load());
-    if (s.q4kMatmul) phase += ". Adreno 840 Q4_K matmul";
     phase += ". Shaders compiled " + std::to_string(s.compiled.load()) +
              ", reused " + std::to_string(s.hits.load()) + ", saved " + std::to_string(s.writes.load());
     return env->NewStringUTF(phase.c_str());

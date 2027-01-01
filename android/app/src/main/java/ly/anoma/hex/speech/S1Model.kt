@@ -9,12 +9,19 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /** Only the explicit Settings action can open a connection. No text, audio or hints are passed here. */
-internal object QwenModel {
-    private const val url = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/" +
-        "d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
-    private const val hash = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
-    private const val size = 1107409472L
-    fun file(app: Context) = File(app.noBackupFilesDir, "qwen3-1.7b-${hash.take(16)}.gguf")
+internal object S1Model {
+    private const val url = "https://github.com/tjmehta/s1-mini-gguf-q6k/releases/download/v1/s1-mini-q6_k.gguf"
+    private const val hash = "dfcec929637557c5d25296fed8021789146f35e581607d19dcdbeebb8ec30bc9"
+    private const val size = 622733760L
+    fun file(app: Context) = File(app.noBackupFilesDir, "s1-mini-q6k-${hash.take(16)}.gguf")
+
+    // Only the two paths owned by the retired Dev Plus downloader. Never scan
+    // shared storage or touch recordings, dictionaries or the replacement file.
+    fun retireOldModel(root: File) {
+        val name = "qwen3-1.7b-b139949c5bd74937.gguf"
+        for (path in listOf(name, "$name.part")) File(root, path).let { if (it.isFile) it.delete() }
+    }
+
     private fun partial(app: Context) = File(file(app).path + ".part")
     fun installed(app: Context) = file(app).length() == size
     fun partialSize(app: Context) = partial(app).length()
@@ -27,7 +34,7 @@ internal object QwenModel {
 
     @Synchronized fun remove(context: Context) {
         if (state.value.busy) return
-        QwenWorker.useCpu(context.applicationContext)
+        S1Worker.useCpu(context.applicationContext)
         for (f in listOf(file(context), partial(context))) {
             if (f.exists() && !f.delete()) {
                 state.value = State("Could not remove model. Try again.")
@@ -47,7 +54,7 @@ internal object QwenModel {
                 if (paused) "Paused." else "Download interrupted. Check your connection and storage, then retry."
             }
             state.value = State(result)
-        }, "hex-qwen-download").start()
+        }, "hex-s1-download").start()
     }
 
     private fun fetch(app: Context): String {
@@ -81,7 +88,7 @@ internal object QwenModel {
                             total += n
                             check(total <= size)
                             output.write(buffer, 0, n)
-                            state.value = State("Downloading ${total * 100 / size}% of 1.11 GB", true)
+                            state.value = State("Downloading ${total * 100 / size}% of 623 MB", true)
                         }
                         output.fd.sync()
                     }

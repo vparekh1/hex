@@ -9,7 +9,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.speech.CleanupMode
-import ly.anoma.hex.speech.QwenModel
+import ly.anoma.hex.speech.S1Model
 import ly.anoma.hex.R
 import ly.anoma.hex.label
 import ly.anoma.hex.speech.DictationLanguage
@@ -96,9 +96,9 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                 row(s(R.string.keyboard_next), "") { close(); ime.nextIme() }
             }
             Page.Cleanup -> {
-                val available = QwenModel.installed(context)
+                val available = S1Model.installed(context)
                 CleanupMode.entries.forEach { mode ->
-                    val status = if (mode.usesQwen && !available) "Get model in Settings" else ""
+                    val status = if (mode.usesS1 && !available) "Get model in Settings" else ""
                     row(mode.name, if (prefs.cleanupMode == mode) "$chosen $status".trim() else status) {
                         prefs.cleanupMode = mode
                         prefs.clean = true

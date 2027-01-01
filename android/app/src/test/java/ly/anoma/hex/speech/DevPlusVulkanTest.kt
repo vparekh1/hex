@@ -24,15 +24,15 @@ class DevPlusVulkanTest {
     }
 
     @Test fun fullSectionUsesProductionPromptsAndChecksTheRewrite() {
-        val sample = QwenBenchmark.samples.first().text
+        val sample = S1Benchmark.samples.first().text
         val requests = mutableListOf<Boolean>()
         assertNull(VulkanCheck.section { data, prepare ->
             requests += prepare
             if (prepare) {
-                assertEquals(TranscriptGuard.prefix(true), data.decodeToString())
+                assertEquals(TranscriptGuard.prefill().decodeToString(), data.decodeToString())
                 "2"
             } else {
-                assertArrayEquals(TranscriptGuard.prompt(sample, true), data)
+                assertArrayEquals(TranscriptGuard.prompt(sample), data)
                 sample
             }
         })
@@ -47,10 +47,10 @@ class DevPlusVulkanTest {
         val calls = mutableListOf<Boolean>()
         val reports = mutableListOf<String>()
         val failures = mutableListOf<String>()
-        val result = QwenRewrite.run(text, CleanupMode.Rambler, true, { false }, { vulkan ->
+        val result = S1Rewrite.run(text, CleanupMode.Rambler, true, { false }, { vulkan ->
             calls += vulkan
-            if (vulkan) QwenRewrite.Attempt(issue = "GPU disconnected")
-            else QwenRewrite.Attempt("We should meet today.")
+            if (vulkan) S1Rewrite.Attempt(issue = "GPU disconnected")
+            else S1Rewrite.Attempt("We should meet today.")
         }, { failures += it }, { reports += it })
         assertEquals(listOf(true, false), calls)
         assertEquals(listOf("GPU disconnected"), failures)
@@ -61,15 +61,15 @@ class DevPlusVulkanTest {
     @Test fun guardAndCancellationAlsoApplyToRecovery() {
         var calls = 0
         var stop = false
-        fun run() = QwenRewrite.run("Do not send it.", CleanupMode.Intelligent, true, { stop }, { gpu ->
+        fun run() = S1Rewrite.run("Do not send it.", CleanupMode.Intelligent, true, { stop }, { gpu ->
             calls++
-            if (gpu) QwenRewrite.Attempt(issue = "Deadline") else QwenRewrite.Attempt("Do send it.")
+            if (gpu) S1Rewrite.Attempt(issue = "Deadline") else S1Rewrite.Attempt("Do send it.")
         }, { }, { })
         assertNull(run())
         assertEquals(2, calls)
-        assertNull(QwenRewrite.run("Do not send it.", CleanupMode.Intelligent, true, { stop }, {
+        assertNull(S1Rewrite.run("Do not send it.", CleanupMode.Intelligent, true, { stop }, {
             stop = true
-            QwenRewrite.Attempt()
+            S1Rewrite.Attempt()
         }, { fail("Cancellation must not change the backend") }, {}))
         assertNull(run())
         assertEquals(2, calls)
@@ -78,9 +78,9 @@ class DevPlusVulkanTest {
     @Test fun unchangedTextIsReportedWithoutAnotherPass() {
         val message = "Do not send it."
         var status = ""
-        assertEquals(message, QwenRewrite.run(message, CleanupMode.Intelligent, true, { false }, { gpu ->
+        assertEquals(message, S1Rewrite.run(message, CleanupMode.Intelligent, true, { false }, { gpu ->
             assertTrue(gpu)
-            QwenRewrite.Attempt(message)
+            S1Rewrite.Attempt(message)
         }, { fail() }, { status = it }))
         assertTrue(status.contains("unchanged"))
     }

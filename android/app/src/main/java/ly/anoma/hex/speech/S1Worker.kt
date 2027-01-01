@@ -11,10 +11,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
 /** Only the worker touches llama state, except for the atomic abort flag. No transcript logging. */
-internal object QwenWorker {
+internal object S1Worker {
     val status = MutableStateFlow("")
     private val worker = ScheduledThreadPoolExecutor(1) { task ->
-        Thread(null, task, "hex-qwen-worker", 8L * 1024 * 1024)
+        Thread(null, task, "hex-s1-worker", 8L * 1024 * 1024)
     }.apply { removeOnCancelPolicy = true }
     private var loaded = false
     private var expiry: ScheduledFuture<*>? = null
@@ -25,8 +25,8 @@ internal object QwenWorker {
     val backend = MutableStateFlow<Backend?>(null)
     val testStatus = MutableStateFlow("")
     @Volatile private var gpu: VulkanConnection? = null
-    private val identity get() = "llama-1.3.0-q4-v5/" + android.os.Build.FINGERPRINT
-    private fun prefs(app: Context) = app.getSharedPreferences("qwen-vulkan", Context.MODE_PRIVATE)
+    private val identity get() = "llama-1.3.0-s1-q6-v1/" + android.os.Build.FINGERPRINT
+    private fun prefs(app: Context) = app.getSharedPreferences("s1-vulkan", Context.MODE_PRIVATE)
 
     @Synchronized fun current(app: Context): Backend = backend.value ?: Backend(
         prefs(app).getString("verified", null) == identity
@@ -36,6 +36,13 @@ internal object QwenWorker {
         prefs(app).edit().putString("verified", if (enabled) identity else null).apply()
         backend.value = Backend(enabled, note = note)
         status.value = ""
+    }
+
+    fun retireOldModel(app: Context) {
+        worker.execute {
+            S1Model.retireOldModel(app.noBackupFilesDir)
+            app.deleteSharedPreferences("qwen-vulkan")
+        }
     }
 
     fun useCpu(app: Context) {
@@ -53,13 +60,13 @@ internal object QwenWorker {
     fun cancelBenchmark() {
         if (benchmark.value == null) return
         stopBenchmark = true
-        synchronized(lock) { if (active === benchmark) QwenNative.abort() }
+        synchronized(lock) { if (active === benchmark) S1Native.abort() }
     }
 
     private fun runCpu(prompt: ByteArray, prepare: Boolean): String? {
         synchronized(lock) { active = benchmark }
         return try {
-            if (stopBenchmark) null else QwenNative.run(prompt, QwenBenchmark.BUDGET_MS, prepare)
+            if (stopBenchmark) null else S1Native.run(prompt, S1Benchmark.BUDGET_MS, prepare)
                 ?.decodeToString(throwOnInvalidSequence = true)
         } finally {
             synchronized(lock) { active = null }
@@ -68,14 +75,14 @@ internal object QwenWorker {
 
     @Synchronized fun startBenchmark(app: Context, kind: Benchmark) {
         val selected = current(app)
-        if (benchmark.value != null || selected.testing || !QwenModel.installed(app)) return
+        if (benchmark.value != null || selected.testing || !S1Model.installed(app)) return
         if (kind == Benchmark.Compare && !selected.enabled) return
         stopBenchmark = false
         benchmark.value = kind
         val result = kind.result
         result.value = "Waiting for the cleanup worker…"
         worker.execute {
-            var cpu: QwenBenchmark.Report? = null
+            var cpu: S1Benchmark.Report? = null
             fun now() = android.os.SystemClock.elapsedRealtime()
             fun cancelled() = stopBenchmark
             fun checkRunning() { if (cancelled()) throw CancellationException() }
@@ -91,43 +98,43 @@ internal object QwenWorker {
                 release()
                 checkRunning()
                 if (!enoughMemory(app)) {
-                    failure("Free at least 1.5 GB of RAM and check the Qwen installation.")
+                    failure("Free at least 1.5 GB of RAM and check the S1-mini installation.")
                     return@execute
                 }
-                progress("Loading Qwen…")
+                progress("Loading S1-mini…")
                 val start = now()
-                loaded = QwenNative.load(QwenModel.file(app).absolutePath.encodeToByteArray())
+                loaded = S1Native.load(S1Model.file(app).absolutePath.encodeToByteArray())
                 checkRunning()
                 check(loaded)
                 val loadMs = now() - start
                 if (kind == Benchmark.Cpu) {
-                    result.value = QwenBenchmark.measure(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
+                    result.value = S1Benchmark.measure(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
                     return@execute
                 }
-                val baseline = QwenBenchmark.rambler(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
+                val baseline = S1Benchmark.rambler(loadMs, ::cancelled, ::progress, ::now, ::runCpu)
                 cpu = baseline
                 release()
                 checkRunning()
                 if (!enoughMemory(app)) {
-                    failure("Free at least 1.5 GB of RAM and check the Qwen installation.")
+                    failure("Free at least 1.5 GB of RAM and check the S1-mini installation.")
                     return@execute
                 }
                 // Use the normal GPU service directly. A failed request must never time a CPU retry.
-                progress("Loading Qwen…")
+                progress("Loading S1-mini…")
                 val remote = VulkanConnection(app).also { gpu = it }
-                val budget = QwenBenchmark.BUDGET_MS.toLong()
+                val budget = S1Benchmark.BUDGET_MS.toLong()
                 val gpuStart = now()
                 if (remote.request(null, budget, cancelled = ::cancelled) == null) {
                     checkRunning()
                     failure(remote.failure ?: "GPU startup failed.")
                     return@execute
                 }
-                val accelerated = QwenBenchmark.rambler(now() - gpuStart, ::cancelled, ::progress, ::now) { prompt, prepare ->
+                val accelerated = S1Benchmark.rambler(now() - gpuStart, ::cancelled, ::progress, ::now) { prompt, prepare ->
                     val bytes = remote.request(prompt, budget, prepare, cancelled = ::cancelled)
                     checkRunning()
                     checkNotNull(bytes).decodeToString(throwOnInvalidSequence = true)
                 }
-                result.value = QwenBenchmark.compare(baseline, accelerated)
+                result.value = S1Benchmark.compare(baseline, accelerated)
             } catch (_: CancellationException) {
                 result.value = "Benchmark cancelled."
             } catch (e: Throwable) {
@@ -141,7 +148,7 @@ internal object QwenWorker {
     }
 
     @Synchronized fun test(app: Context) {
-        if (benchmark.value != null || current(app).testing || !QwenModel.installed(app)) return
+        if (benchmark.value != null || current(app).testing || !S1Model.installed(app)) return
         val testing = Backend(false, testing = true)
         testStatus.value = "Waiting for the cleanup worker"
         backend.value = testing
@@ -157,7 +164,7 @@ internal object QwenWorker {
                 }
             }
             val issue = try {
-                if (!QwenModel.installed(app)) "The Qwen model is missing"
+                if (!S1Model.installed(app)) "The S1-mini model is missing"
                 else if (!enoughMemory(app)) "Low memory. Free at least 1.5 GB of RAM and retry"
                 else {
                     val remote = VulkanConnection(app).also { gpu = it }
@@ -173,10 +180,10 @@ internal object QwenWorker {
                         val mismatch = VulkanCheck.failure { text, ramble ->
                             val name = if (ramble) "2/3 Rambler" else "1/3 Intelligent"
                             step = "$name · Preparing instructions"
-                            val prefix = TranscriptGuard.prefix(ramble).encodeToByteArray()
+                            val prefix = TranscriptGuard.prefill()
                             if (request(prefix, true) == null) return@failure null
                             step = "$name · Checking the sample"
-                            request(TranscriptGuard.prompt(text, ramble))?.decodeToString(throwOnInvalidSequence = true)
+                            request(TranscriptGuard.prompt(text))?.decodeToString(throwOnInvalidSequence = true)
                         }
                         remote.failure ?: mismatch ?: run {
                             // The two tiny probes are allowed to compile shaders. Now
@@ -184,7 +191,7 @@ internal object QwenWorker {
                             step = "3/3 Rambler · 70 words under the dictation deadline"
                             report("")
                             val issue = VulkanCheck.section { prompt, prepare ->
-                                val ms = minOf(QwenBenchmark.BUDGET_MS.toLong(), VulkanCheck.BUDGET_MS - elapsed())
+                                val ms = minOf(S1Benchmark.BUDGET_MS.toLong(), VulkanCheck.BUDGET_MS - elapsed())
                                 remote.request(prompt, ms, prepare) { backend.value !== testing }
                                     ?.decodeToString(throwOnInvalidSequence = true)
                             }
@@ -200,14 +207,13 @@ internal object QwenWorker {
             synchronized(this) {
                 val seconds = elapsed() / 1000
                 if (backend.value !== testing) release()
-                else if (issue == null && QwenModel.installed(app)) {
+                else if (issue == null && S1Model.installed(app)) {
                     val counts = gpu?.stage?.substringAfter("Shaders ", "").orEmpty()
-                    val path = if (gpu?.stage?.contains("Adreno 840 Q4_K matmul") == true) " Adreno 840 Q4_K matmul." else ""
-                    select(app, true, "All three samples passed in ${seconds}s.$path" + if (counts.isEmpty()) "" else " Shaders $counts.")
+                    select(app, true, "All three samples passed in ${seconds}s." + if (counts.isEmpty()) "" else " Shaders $counts.")
                     refreshExpiry()
                 } else {
                     release()
-                    select(app, false, "$step (${seconds}s). ${issue ?: "Qwen model removed"}. Staying on CPU.")
+                    select(app, false, "$step (${seconds}s). ${issue ?: "S1-mini model removed"}. Staying on CPU.")
                 }
             }
         }
@@ -222,19 +228,19 @@ internal object QwenWorker {
         gpu?.close()
         gpu = null
         expiry?.cancel(false)
-        if (loaded) QwenNative.release()
+        if (loaded) S1Native.release()
         loaded = false
     }
 
     fun unload() {
         cancelBenchmark()
-        synchronized(lock) { if (active != null) QwenNative.abort() }
+        synchronized(lock) { if (active != null) S1Native.abort() }
         worker.execute { release() }
         status.value = ""
     }
 
     private fun enoughMemory(app: Context): Boolean {
-        if (!QwenModel.installed(app)) return false
+        if (!S1Model.installed(app)) return false
         val info = ActivityManager.MemoryInfo()
         app.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
         if (info.lowMemory || info.availMem < (if (loaded || gpu != null) 512L else 1536L) * 1024 * 1024) {
@@ -268,19 +274,19 @@ internal object QwenWorker {
     private fun readyCpu(app: Context, prefix: ByteArray? = null): Boolean {
         if (gpu != null) release()
         if (!enoughMemory(app)) return false
-        if (!loaded) loaded = QwenNative.load(QwenModel.file(app).absolutePath.encodeToByteArray())
+        if (!loaded) loaded = S1Native.load(S1Model.file(app).absolutePath.encodeToByteArray())
         if (loaded) {
             refreshExpiry()
-            if (prefix != null) QwenNative.run(prefix, 12000, prepare = true)
+            if (prefix != null) S1Native.run(prefix, 12000, prepare = true)
         }
         return loaded
     }
 
-    fun prepare(app: Context, mode: CleanupMode) {
+    fun prepare(app: Context) {
         if (benchmark.value == null && !current(app).testing) worker.execute {
             runCatching {
                 val prefix = if (DevPlusCleanup.baseline(app)) null
-                    else TranscriptGuard.prefix(mode == CleanupMode.Rambler).encodeToByteArray()
+                    else TranscriptGuard.prefill()
                 ready(app, prefix)
             }
         }
@@ -290,11 +296,11 @@ internal object QwenWorker {
     // section entirely. A recovery gets its own deadline even if the GPU hung.
     fun refine(app: Context, text: String, mode: CleanupMode, cancelled: () -> Boolean): String? {
         fun stopped() = cancelled() || Thread.currentThread().isInterrupted ||
-            benchmark.value != null || current(app).testing || !QwenModel.installed(app)
+            benchmark.value != null || current(app).testing || !S1Model.installed(app)
         if (stopped() || TranscriptGuard.reserved(text)) return null
         val selected = current(app)
-        val prompt = TranscriptGuard.prompt(text, mode == CleanupMode.Rambler)
-        return QwenRewrite.run(text, mode, selected.enabled, ::stopped,
+        val prompt = TranscriptGuard.prompt(text)
+        return S1Rewrite.run(text, mode, selected.enabled, ::stopped,
             attempt = { vulkan -> attempt(app, prompt, vulkan, ::stopped) },
             disableGpu = { issue ->
                 synchronized(this) {
@@ -305,20 +311,20 @@ internal object QwenWorker {
     }
 
     private fun attempt(app: Context, prompt: ByteArray, vulkan: Boolean,
-                        cancelled: () -> Boolean): QwenRewrite.Attempt {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(QwenBenchmark.BUDGET_MS.toLong())
+                        cancelled: () -> Boolean): S1Rewrite.Attempt {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(S1Benchmark.BUDGET_MS.toLong())
         fun remaining() = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
         val engine = if (vulkan) "Vulkan" else "CPU"
-        fun timeout(): QwenRewrite.Attempt {
+        fun timeout(): S1Rewrite.Attempt {
             val stage = if (vulkan) gpu?.stage?.let { " Last stage was $it." }.orEmpty() else ""
-            return QwenRewrite.Attempt(issue = "$engine timed out after 12 s.$stage")
+            return S1Rewrite.Attempt(issue = "$engine timed out after 12 s.$stage")
         }
         val token = Any()
-        val future = worker.submit<QwenRewrite.Attempt> {
+        val future = worker.submit<S1Rewrite.Attempt> {
             if (cancelled() || remaining() <= 0) return@submit timeout()
             if (vulkan) {
-                if (!current(app).enabled) return@submit QwenRewrite.Attempt(issue = "Vulkan unavailable.")
-                if (!enoughMemory(app)) return@submit QwenRewrite.Attempt(issue = "Low GPU memory.")
+                if (!current(app).enabled) return@submit S1Rewrite.Attempt(issue = "Vulkan unavailable.")
+                if (!enoughMemory(app)) return@submit S1Rewrite.Attempt(issue = "Low GPU memory.")
                 // A cold request can load and run in one IPC. The same deadline
                 // covers binding, model load and generation, even without prefill.
                 val remote = gpu ?: VulkanConnection(app).also { gpu = it }
@@ -328,22 +334,22 @@ internal object QwenWorker {
                 } catch (_: java.nio.charset.CharacterCodingException) { null }
                 if (result.isNullOrBlank() || cancelled() || !current(app).enabled || remaining() <= 0) {
                     val failure = if (remaining() <= 0) timeout() else
-                        QwenRewrite.Attempt(issue = remote.failure ?: "Vulkan returned no usable text.")
+                        S1Rewrite.Attempt(issue = remote.failure ?: "Vulkan returned no usable text.")
                     release()
                     return@submit failure
                 }
                 refreshExpiry()
-                return@submit QwenRewrite.Attempt(result)
+                return@submit S1Rewrite.Attempt(result)
             }
-            if (!readyCpu(app)) return@submit QwenRewrite.Attempt(issue = "CPU could not load Qwen.")
+            if (!readyCpu(app)) return@submit S1Rewrite.Attempt(issue = "CPU could not load S1-mini.")
             synchronized(lock) {
                 if (cancelled() || remaining() <= 0) return@submit timeout()
                 active = token
             }
             try {
-                val result = QwenNative.run(prompt, remaining().coerceAtLeast(1).toInt())
+                val result = S1Native.run(prompt, remaining().coerceAtLeast(1).toInt())
                     ?.decodeToString(throwOnInvalidSequence = true)
-                QwenRewrite.Attempt(result)
+                S1Rewrite.Attempt(result)
             } finally {
                 synchronized(lock) { active = null }
             }
@@ -358,12 +364,12 @@ internal object QwenWorker {
             return timeout()
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            return QwenRewrite.Attempt(issue = "Cleanup interrupted.")
+            return S1Rewrite.Attempt(issue = "Cleanup interrupted.")
         } catch (_: Exception) {
-            return QwenRewrite.Attempt(issue = "$engine could not finish.")
+            return S1Rewrite.Attempt(issue = "$engine could not finish.")
         } finally {
             future.cancel(false)
-            synchronized(lock) { if (active === token) QwenNative.abort() }
+            synchronized(lock) { if (active === token) S1Native.abort() }
         }
     }
 }

@@ -31,7 +31,7 @@ internal object DevPlusCleanup {
         val app = context.applicationContext
         if (options.cleanupMode == CleanupMode.Standard) return
         worker.execute { ready(app) }
-        if (options.cleanupMode.usesQwen) QwenWorker.prepare(app, options.cleanupMode)
+        if (options.cleanupMode.usesS1) S1Worker.prepare(app)
     }
 
     // Private, debug-only A/B switch. Check on a background worker before load.
@@ -82,18 +82,18 @@ internal object DevPlusCleanup {
         val app = context.applicationContext
         return options.cleanupMode.applyTo({
             if (cancelled()) null else timed("Smart") { tagText(app, text, options, faster) }.also {
-                if (it.isNullOrBlank() && options.cleanupMode.usesQwen && !cancelled()) {
-                    QwenWorker.status.value = "Smart did not finish. Skipped Qwen and used Android rules."
+                if (it.isNullOrBlank() && options.cleanupMode.usesS1 && !cancelled()) {
+                    S1Worker.status.value = "Smart did not finish. Skipped S1-mini and used Android rules."
                     note("Cleanup used Android rules.")
                 }
             }
         }) { tagged ->
             val mode = options.cleanupMode
-            val gpu = QwenWorker.current(app).enabled
-            val result = timed(mode.name) { QwenWorker.refine(app, tagged, mode, cancelled) }
+            val gpu = S1Worker.current(app).enabled
+            val result = timed(mode.name) { S1Worker.refine(app, tagged, mode, cancelled) }
             if (!cancelled()) when {
                 result == null -> note("${mode.name} unavailable. Kept Smart text.")
-                gpu && !QwenWorker.current(app).enabled -> note("Vulkan unavailable. Used CPU.")
+                gpu && !S1Worker.current(app).enabled -> note("Vulkan unavailable. Used CPU.")
                 mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
             result

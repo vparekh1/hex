@@ -406,7 +406,11 @@ internal class MicCapture(
         val block = rate / 25
         val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minBuffer > 0)
-        val sections = StreamingPcm(BuildConfig.DEBUG, rate)
+        val earlyPauses = place == DictationPlace.Keyboard && ticket.options.run {
+            clean && cleanupMode.usesS1 && !translate && style != Style.Verbatim &&
+                spoken == DictationLanguage.English && candidates.all { it == DictationLanguage.English }
+        }
+        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses)
         val pcm = ShortArray(block)
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

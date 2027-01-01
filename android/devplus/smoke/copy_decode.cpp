@@ -1,5 +1,5 @@
 // g++ -std=c++17 -O2 smoke/copy_decode.cpp -o /tmp/copy-test && /tmp/copy-test
-#include "../../app/src/main/cpp/qwen/copy_decode.h"
+#include "../../app/src/main/cpp/s1/copy_decode.h"
 #include <cassert>
 #include <numeric>
 

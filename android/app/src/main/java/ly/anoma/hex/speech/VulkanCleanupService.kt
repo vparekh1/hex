@@ -20,7 +20,7 @@ private const val PROGRESS = 1
 internal class VulkanCleanupService : Service() {
     companion object {
         private val inference = Executors.newSingleThreadExecutor { task ->
-            Thread(null, task, "hex-qwen-vulkan", 8L * 1024 * 1024)
+            Thread(null, task, "hex-s1-vulkan", 8L * 1024 * 1024)
         }
         private var probeMode: Boolean? = null // inference thread only
     }
@@ -48,7 +48,7 @@ internal class VulkanCleanupService : Service() {
                 val monitor = object : Runnable {
                     override fun run() {
                         if (!running.get() || SystemClock.elapsedRealtime() >= deadline) return
-                        val stage = runCatching { QwenNative.vulkanStatus() }.getOrNull() ?: return
+                        val stage = runCatching { S1Native.vulkanStatus() }.getOrNull() ?: return
                         respond(true, stage)
                         main.postDelayed(this, 1000)
                     }
@@ -58,29 +58,29 @@ internal class VulkanCleanupService : Service() {
                 try {
                     fun remaining() = deadline - SystemClock.elapsedRealtime()
                     if (remaining() <= 0) failure = "Deadline expired before GPU startup"
-                    else if (!QwenModel.installed(this)) failure = "Qwen model file is missing"
+                    else if (!S1Model.installed(this)) failure = "S1-mini model file is missing"
                     else {
                         if (probeMode != probe || (probe && input == null)) {
                             if (probe) respond(true, "Loading the Vulkan library")
                             val path = runCatching {
-                                val dir = File(codeCacheDir, "qwen-vk-1.3.0-v1-${Build.FINGERPRINT.hashCode()}")
+                                val dir = File(codeCacheDir, "s1-vk-1.3.0-v1-${Build.FINGERPRINT.hashCode()}")
                                 if (dir.isDirectory || dir.mkdirs()) dir.absolutePath else ""
                             }.getOrDefault("")
-                            QwenNative.configureVulkan(path.encodeToByteArray(), probe)
+                            S1Native.configureVulkan(path.encodeToByteArray(), probe)
                             probeMode = probe
                         }
                         // Report only fixed stage names and counters, including for
                         // normal requests. This never enables probe-only disk writes.
                         running.set(true)
                         main.postDelayed(monitor, if (probe) 0L else 1000L)
-                        if (!QwenNative.load(QwenModel.file(this).absolutePath.encodeToByteArray())) {
-                            failure = "GPU startup failed. " + QwenNative.vulkanStatus()
-                        } else if (remaining() <= 0) failure = "Deadline expired while loading Qwen"
+                        if (!S1Native.load(S1Model.file(this).absolutePath.encodeToByteArray())) {
+                            failure = "GPU startup failed. " + S1Native.vulkanStatus()
+                        } else if (remaining() <= 0) failure = "Deadline expired while loading S1-mini"
                         else if (input == null) output = byteArrayOf(1)
                         else {
                             val cap = if (probe) VulkanCheck.BUDGET_MS else 12_000L
-                            output = QwenNative.run(input, remaining().coerceIn(1L, cap).toInt(), prepare)
-                            if (output == null) failure = "GPU returned no result. " + QwenNative.vulkanStatus()
+                            output = S1Native.run(input, remaining().coerceIn(1L, cap).toInt(), prepare)
+                            if (output == null) failure = "GPU returned no result. " + S1Native.vulkanStatus()
                         }
                     }
                 } catch (_: LinkageError) {
@@ -92,7 +92,7 @@ internal class VulkanCleanupService : Service() {
                 } finally {
                     running.set(false)
                     main.removeCallbacks(monitor)
-                    val note = failure ?: if (probe) runCatching { QwenNative.vulkanStatus() }.getOrNull() else null
+                    val note = failure ?: if (probe) runCatching { S1Native.vulkanStatus() }.getOrNull() else null
                     respond(false, note, output)
                 }
             }
@@ -103,7 +103,7 @@ internal class VulkanCleanupService : Service() {
     override fun onBind(intent: Intent): IBinder = inbox.binder
 
     override fun onDestroy() {
-        inference.execute { runCatching { QwenNative.release() } }
+        inference.execute { runCatching { S1Native.release() } }
         super.onDestroy()
     }
 }
@@ -158,7 +158,7 @@ internal class VulkanConnection(private val app: Context) : ServiceConnection {
             if (dead) return lost()
             if (cancelled()) return null
             stage = when {
-                prompt == null -> "Loading Qwen"
+                prompt == null -> "Loading S1-mini"
                 prepare -> "Preparing instructions"
                 else -> "Starting the rewrite"
             }

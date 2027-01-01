@@ -1,5 +1,5 @@
 // Run in a fresh temp directory. No GPU or model download required.
-#include "../../app/src/main/cpp/qwen/shader_cache.h"
+#include "../../app/src/main/cpp/s1/shader_cache.h"
 #include <cassert>
 #include <fstream>
 hexvk::Stats hexvk::stats;

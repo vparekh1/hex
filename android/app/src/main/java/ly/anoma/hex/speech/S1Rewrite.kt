@@ -1,7 +1,7 @@
 package ly.anoma.hex.speech
 
 /** One bounded attempt per backend. No partial output is ever committed. */
-internal object QwenRewrite {
+internal object S1Rewrite {
     data class Attempt(val text: String? = null, val issue: String? = null)
 
     fun run(original: String, mode: CleanupMode, vulkan: Boolean, cancelled: () -> Boolean,
@@ -12,9 +12,10 @@ internal object QwenRewrite {
             report("Running ${mode.name} on $engine…")
             val response = attempt(gpu)
             if (cancelled()) return null
-            val text = response.text?.trim()
-            if (!text.isNullOrEmpty()) {
-                if (!TranscriptGuard.accept(original, text, mode == CleanupMode.Rambler)) {
+            val output = response.text
+            if (!output.isNullOrBlank()) {
+                val text = TranscriptGuard.checked(original, output, mode == CleanupMode.Rambler)
+                if (text == null) {
                     report("${mode.name} on $engine failed validation. Kept Smart output.")
                     return null
                 }

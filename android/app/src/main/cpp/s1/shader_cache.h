@@ -15,7 +15,7 @@ namespace hexvk {
 struct Stats {
     std::string dir;
     std::atomic<unsigned> hits{0}, compiled{0}, writes{0}, busy{0};
-    std::atomic<bool> probe{false}, adreno840{false}, q4kMatmul{false};
+    std::atomic<bool> probe{false};
     std::atomic<unsigned> retries{0};
     std::mutex lock;
     std::string failure;

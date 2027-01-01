@@ -38,5 +38,11 @@ done
 # Run Hex's unchanged policy early, before the longer Gradle build.
 "$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhexcleanup.so" -P ../app/src/main/cpp/check-imports.cmake
 
-bash ../app/src/main/cpp/qwen/build.sh
-echo "Optional Qwen3-1.7B Q4_K_M, Qwen team / Unsloth, Apache-2.0. https://huggingface.co/unsloth/Qwen3-1.7B-GGUF" >> "$assets/NOTICE"
+bash ../app/src/main/cpp/s1/build.sh
+cat >> "$assets/NOTICE" <<'NOTICE'
+S1-mini by Superwhisper, Copyright 2026 Superwhisper
+Derived from Qwen3-0.6B, Copyright 2024 Alibaba Cloud.
+Optional Q6_K conversion by tjmehta. Apache 2.0 with additional naming term.
+https://github.com/tjmehta/s1-mini-gguf-q6k
+NOTICE
+cp ../app/src/main/cpp/s1/LICENSE-S1-mini "$assets/"

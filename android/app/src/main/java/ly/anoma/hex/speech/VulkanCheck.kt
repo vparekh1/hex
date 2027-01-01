@@ -18,12 +18,12 @@ internal object VulkanCheck {
     }
 
     fun section(run: (ByteArray, Boolean) -> String?): String? {
-        val sample = QwenBenchmark.samples.first().text
-        val prefix = TranscriptGuard.prefix(true).encodeToByteArray()
+        val sample = S1Benchmark.samples.first().text
+        val prefix = TranscriptGuard.prefill()
         if (run(prefix, true) == null) return "GPU could not prepare a full section"
-        val output = run(TranscriptGuard.prompt(sample, true), false)?.trim()
+        val output = run(TranscriptGuard.prompt(sample), false)?.trim()
         if (output.isNullOrEmpty()) return "GPU did not finish a full section"
-        if (!TranscriptGuard.accept(sample, output, true)) return "Full section failed validation"
+        if (TranscriptGuard.checked(sample, output, true) == null) return "Full section failed validation"
         return null
     }
 

@@ -40,6 +40,20 @@ class DevPlusStreamingTest {
         assertNull(audio.finish())
     }
 
+    @Test fun earlierPausesKeepSpeechOnBothSidesAndSkipBriefHesitation() {
+        val audio = StreamingPcm(true, earlyPauses = true)
+        val voice = ShortArray(640) { 3000 }
+        val silence = ShortArray(640)
+        repeat(8 * 25) { audio.add(voice, voice.size, .1) { fail() } }
+        repeat(14) { audio.add(silence, silence.size, 0.0) { fail() } }
+        var emitted = 0
+        audio.add(silence, silence.size, 0.0) { emitted += it.count { sample -> sample.toInt() == 3000 } }
+        assertEquals(8 * 16000, emitted)
+        voice.fill(4000)
+        repeat(25) { audio.add(voice, voice.size, .1) { fail() } }
+        assertEquals(16000, audio.finish()!!.count { it.toInt() == 4000 })
+    }
+
     @Test fun shortRecordingNeedsOnlyFinalDecode() {
         val audio = StreamingPcm(true)
         val voice = ShortArray(640) { 3000 }

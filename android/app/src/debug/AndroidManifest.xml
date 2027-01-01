@@ -10,6 +10,6 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/devplus_apk" />
         </provider>
         <service android:name="ly.anoma.hex.speech.VulkanCleanupService"
-            android:exported="false" android:process=":qwen_vk" />
+            android:exported="false" android:process=":s1_vk" />
     </application>
 </manifest>

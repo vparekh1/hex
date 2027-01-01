@@ -5,7 +5,7 @@ import java.util.concurrent.CancellationException
 
 /** No microphone, transcription or Smart time. Inject a clock and model runner so
  * the scheduling calculation and correctness checks can be tested separately. */
-internal object QwenBenchmark {
+internal object S1Benchmark {
     data class Sample(val key: String, val text: String)
     val samples = listOf(
         Sample("Anika", "Please do not send the report to Anika until 2:30. We still have a couple of changes to make and I really want to check the dates again. I know I mentioned this yesterday but I just want to make sure everyone has the right copy. When the new version is ready please put it in the shared folder and let me know. I can review it again after lunch."),
@@ -35,12 +35,12 @@ internal object QwenBenchmark {
         fun summary() = "$accepted/10 accepted · ${10 - accepted} fallbacks · $preserved/10 passed key detail checks. " +
             "$input → $output words. Load ${seconds(loadMs)}, Rambler work ${seconds(workMs)}."
 
-        fun single() = "Estimated Rambler wait after Stop at 140 words/min, Qwen only.\n" +
+        fun single() = "Estimated Rambler wait after Stop at 140 words/min, S1-mini only.\n" +
             waits.joinToString("\n") { "≈${it.minutes} min · ${it.label()}" } + "\n" + summary()
     }
 
     fun compare(cpu: Report, vulkan: Report): String = buildString {
-        appendLine("Estimated wait after Stop at 140 words/min, Qwen only.")
+        appendLine("Estimated wait after Stop at 140 words/min, S1-mini only.")
         for ((a, b) in cpu.waits.zip(vulkan.waits)) {
             appendLine("${a.minutes} min · CPU ${a.label()} · Vulkan ${b.label()}")
             // A rejected rewrite anywhere in the recording makes the workloads unequal.
@@ -64,13 +64,13 @@ internal object QwenBenchmark {
         fun checkRunning() { if (cancelled()) throw CancellationException() }
         checkRunning()
         val start = clock()
-        val prepared = run(TranscriptGuard.prefix(ramble).encodeToByteArray(), true)
+        val prepared = run(TranscriptGuard.prefill(), true)
         checkRunning()
         val after = clock()
-        val result = if (prepared == null) null else run(TranscriptGuard.prompt(text, ramble), false)?.trim()
+        val result = if (prepared == null) null else run(TranscriptGuard.prompt(text), false)?.trim()
         checkRunning()
         val latency = clock() - after
-        val accepted = result?.takeIf { latency <= BUDGET_MS && TranscriptGuard.accept(text, it, ramble) }
+        val accepted = result?.takeIf { latency <= BUDGET_MS }?.let { TranscriptGuard.checked(text, it, ramble) }
         return Timing(accepted, after - start, latency)
     }
 
