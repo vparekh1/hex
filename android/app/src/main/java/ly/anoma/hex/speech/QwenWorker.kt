@@ -42,8 +42,58 @@ internal object QwenWorker {
         unload()
     }
 
+    val cpuTest = MutableStateFlow(false)
+    val cpuResult = MutableStateFlow("")
+    @Volatile private var stopCpuTest = false
+
+    fun cancelCpuTest() {
+        if (!cpuTest.value) return
+        stopCpuTest = true
+        synchronized(lock) { if (active === cpuTest) QwenNative.abort() }
+    }
+
+    @Synchronized fun benchmarkCpu(app: Context) {
+        if (cpuTest.value || current(app).testing || !QwenModel.installed(app)) return
+        stopCpuTest = false
+        cpuTest.value = true
+        cpuResult.value = "Waiting for the cleanup worker…"
+        worker.execute {
+            try {
+                release()
+                if (stopCpuTest) throw java.util.concurrent.CancellationException()
+                if (!enoughMemory(app)) {
+                    cpuResult.value = "Free at least 1.5 GB of RAM and check the Qwen installation."
+                    return@execute
+                }
+                cpuResult.value = "Loading Qwen on CPU…"
+                fun now() = android.os.SystemClock.elapsedRealtime()
+                val start = now()
+                loaded = QwenNative.load(QwenModel.file(app).absolutePath.encodeToByteArray())
+                check(loaded)
+                cpuResult.value = QwenCpuBenchmark.measure(now() - start, { stopCpuTest },
+                    { cpuResult.value = it }, ::now) { prompt, prepare ->
+                    synchronized(lock) { active = cpuTest }
+                    try {
+                        if (stopCpuTest) null else QwenNative.run(prompt, 12_000, prepare)
+                            ?.decodeToString(throwOnInvalidSequence = true)
+                    } finally {
+                        synchronized(lock) { active = null }
+                    }
+                }
+            } catch (_: java.util.concurrent.CancellationException) {
+                cpuResult.value = "CPU test cancelled."
+            } catch (e: Throwable) {
+                if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
+                cpuResult.value = "CPU test failed (${e.javaClass.simpleName})."
+            } finally {
+                release()
+                cpuTest.value = false
+            }
+        }
+    }
+
     @Synchronized fun test(app: Context) {
-        if (current(app).testing || !QwenModel.installed(app)) return
+        if (cpuTest.value || current(app).testing || !QwenModel.installed(app)) return
         val testing = Backend(false, testing = true)
         testStatus.value = "Waiting for the cleanup worker"
         backend.value = testing
@@ -117,6 +167,7 @@ internal object QwenWorker {
     }
 
     fun unload() {
+        cancelCpuTest()
         synchronized(lock) { if (active != null) QwenNative.abort() }
         worker.execute { release() }
         status.value = ""
@@ -160,7 +211,7 @@ internal object QwenWorker {
     }
 
     fun prepare(app: Context, mode: CleanupMode) {
-        if (!current(app).testing) worker.execute {
+        if (!cpuTest.value && !current(app).testing) worker.execute {
             runCatching {
                 val prefix = if (DevPlusCleanup.baseline(app)) null
                     else TranscriptGuard.prefix(mode == CleanupMode.Rambler).encodeToByteArray()
@@ -171,7 +222,7 @@ internal object QwenWorker {
 
     // Called by MicCapture's background worker. Timeout includes load and queue time.
     fun refine(app: Context, text: String, mode: CleanupMode, cancelled: () -> Boolean): String? {
-        if (cancelled() || current(app).testing || !QwenModel.installed(app) || TranscriptGuard.reserved(text)) return null
+        if (cancelled() || cpuTest.value || current(app).testing || !QwenModel.installed(app) || TranscriptGuard.reserved(text)) return null
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
         fun remaining() = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())
         val token = Any()

@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <unistd.h>
@@ -15,7 +16,24 @@ struct Stats {
     std::string dir;
     std::atomic<unsigned> hits{0}, compiled{0}, writes{0}, busy{0};
     std::atomic<bool> probe{false};
-    std::atomic<int> pipelineError{0};
+    std::atomic<unsigned> retries{0};
+    std::mutex lock;
+    std::string failure;
+
+    void pipelineError(const std::string &name, int code) {
+        std::lock_guard<std::mutex> guard(lock);
+        if (code == 0) { failure.clear(); return; }
+        if (!failure.empty()) return;
+        // Backend-generated kernel names only. No device logs or model input.
+        std::string label = name.substr(0, 96);
+        for (auto &c : label) if (c < 32 || c > 126) c = '_';
+        failure = "Vulkan pipeline " + label + " failed (VkResult " + std::to_string(code) + ")";
+    }
+
+    std::string pipelineFailure() {
+        std::lock_guard<std::mutex> guard(lock);
+        return failure;
+    }
     std::atomic<const char *> phase{"Starting Vulkan"};
     std::atomic<const char *> error{nullptr};
 };

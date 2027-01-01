@@ -225,7 +225,8 @@ Java_ly_anoma_hex_speech_QwenNative_configureVulkan(JNIEnv *env, jobject, jbyteA
     if (s.dir.empty() && !model) s.dir = bytes(env, path);
     s.probe = probe;
     s.error = nullptr;
-    s.pipelineError = 0;
+    s.pipelineError("", 0);
+    s.retries = 0;
     s.compiled = s.hits = s.writes = 0;
     s.phase = "Starting Vulkan";
 }
@@ -236,8 +237,9 @@ Java_ly_anoma_hex_speech_QwenNative_vulkanStatus(JNIEnv *env, jobject) {
     auto &s = hexvk::stats;
     const char *error = s.error.load();
     std::string phase = error ? error : s.busy ? "Compiling shaders" : s.phase.load();
-    const int code = s.pipelineError.load();
-    if (code) phase = "Vulkan pipeline creation failed (VkResult " + std::to_string(code) + ")";
+    const auto failure = s.pipelineFailure();
+    if (!failure.empty()) phase = failure;
+    if (s.retries) phase += ". Compatibility retries " + std::to_string(s.retries.load());
     phase += ". Shaders compiled " + std::to_string(s.compiled.load()) +
              ", reused " + std::to_string(s.hits.load()) + ", saved " + std::to_string(s.writes.load());
     return env->NewStringUTF(phase.c_str());

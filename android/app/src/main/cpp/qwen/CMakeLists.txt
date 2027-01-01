@@ -39,7 +39,7 @@ if(HEX_VULKAN)
     # The CPU and Vulkan builds share one pinned source tree.
     set(vk_source "${llama_cpp_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
     file(READ "${vk_source}" backend)
-    if(backend MATCHES "hexvk::Shader" AND NOT backend MATCHES "disk\\(data, size, optimize, epilogue, n_slots\\)")
+    if(backend MATCHES "hexvk::Shader" AND NOT backend MATCHES "hexvk::stats.retries")
         message(FATAL_ERROR "Stale Vulkan shader patch. Remove the generated hexqwen build directory and rebuild.")
     endif()
     if(NOT backend MATCHES "hexvk::Shader")

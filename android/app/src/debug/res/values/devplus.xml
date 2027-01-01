@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name" translatable="false">Hex Dev Plus</string>
     <string name="settings_clean_detail">Choose how to clean up English keyboard dictation below. Other languages use the usual rules.</string>
-    <string name="settings_privacy_updates">If you enable Dev Plus updates or check manually, Hex requests the build record from GitHub. No typing or recordings are sent. Downloads open in your browser.</string>
+    <string name="settings_privacy_updates">Dev Plus updates contact GitHub for build details and signed APKs. Automatic downloads use unmetered connections. No typing or recordings are sent. Android asks before installing.</string>
 </resources>

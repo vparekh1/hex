@@ -29,4 +29,46 @@ class DevPlusUpdateTest {
             assertNull(DevPlusBuild.parse(invalid))
         }
     }
+
+    @Test fun durableReleaseMustMatchTheInstalledAppAndFeed() {
+        val old = requireNotNull(DevPlusBuild.parse(record))
+        val text = record.replaceFirst("{", "{\"release\":\"${old.url}\",")
+        val build = requireNotNull(DevPlusBuild.parse(text))
+        assertEquals(DevPlusBuild.State.AVAILABLE, build.state(10, signer, Long.MAX_VALUE))
+        assertNull(DevPlusBuild.parse(text.replace("releases/download", "releases/elsewhere")))
+        val apk = ApkIdentity("ly.anoma.hex.devplus", 11, build.version, signer)
+        fun valid(item: ApkIdentity, code: Long = 10) = build.matches(apk.name, code, signer, item)
+        assertTrue(valid(apk))
+        assertFalse(valid(apk, 11))
+        assertFalse(valid(apk.copy(name = "ly.anoma.hex")))
+        assertFalse(valid(apk.copy(version = "wrong")))
+        assertFalse(valid(apk.copy(code = 12)))
+        assertFalse(valid(apk.copy(signer = "c".repeat(64))))
+    }
+
+    @Test fun onlyAllowGithubAssetRedirects() {
+        fun allows(url: String) = DevPlusApk.allowedRedirect(java.net.URL(url))
+        assertTrue(allows("https://release-assets.githubusercontent.com/path"))
+        assertFalse(allows("http://release-assets.githubusercontent.com/path"))
+        assertFalse(allows("https://release-assets.githubusercontent.com.example.org/path"))
+        assertFalse(allows("https://bad@release-assets.githubusercontent.com/path"))
+        assertFalse(allows("https://release-assets.githubusercontent.com:8443/path"))
+    }
+
+    @Test fun rejectDamagedAndOversizedDownloads() {
+        val bytes = "test APK".toByteArray()
+        val digest = DevPlusChannel.hex(java.security.MessageDigest.getInstance("SHA-256").digest(bytes))
+        val out = java.io.ByteArrayOutputStream()
+        DevPlusApk.transfer(bytes.inputStream(), out, digest, -1)
+        assertArrayEquals(bytes, out.toByteArray())
+        for (size in listOf(0, 1, 20, Long.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                DevPlusApk.transfer(bytes.inputStream(), null, digest, size)
+            }
+        }
+        bytes[0] = 0
+        assertThrows(IllegalArgumentException::class.java) {
+            DevPlusApk.transfer(bytes.inputStream(), null, digest, bytes.size.toLong())
+        }
+    }
 }
