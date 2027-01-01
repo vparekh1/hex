@@ -1,27 +1,27 @@
 {
-  "version": "0.2.4-dev-plus.4",
+  "version": "0.2.4-dev-plus.5",
   "source": "256f9a2f06dc97c67f489e36769eea037509068e",
   "previous": "256f9a2f06dc97c67f489e36769eea037509068e",
-  "plus": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
-  "previous_plus": "eeea61c3ba8bc7926729f8b699e8daaccfc471c3",
-  "inputs": "404b5f7c07fbcaa79a02d09062bb3e9bffea29cdfc8d44b45a9711a59b289534",
-  "previous_inputs": "abfd7e6bb5c250c77e5592baf51158fbde84848954c84a4ff88bed7e0e068a38",
-  "run_id": 53065766189,
-  "nightly_number": 6,
-  "run_number": 4,
-  "artifact_id": 18371952857,
-  "version_code": 9,
+  "plus": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
+  "previous_plus": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
+  "inputs": "c9f0f79c5a65c788ea3c3d978c28d43abd9755843615514e13a20797255af345",
+  "previous_inputs": "404b5f7c07fbcaa79a02d09062bb3e9bffea29cdfc8d44b45a9711a59b289534",
+  "run_id": 53068821910,
+  "nightly_number": 7,
+  "run_number": 5,
+  "artifact_id": 18374025033,
+  "version_code": 10,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53065766189/artifacts/18371952857",
-  "sha256": "60307f72120564a6121947033262b7ec3e275d4f895022894a974fc0ee8ec702",
-  "created_at": "2027-01-01T01:17:20Z",
-  "expires_at": "2027-01-15T01:17:19Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53068821910/artifacts/18374025033",
+  "sha256": "3058a2e854c091d4625496f563454e781a874be87bc32c34bc970a0257371777",
+  "created_at": "2027-01-01T01:37:38Z",
+  "expires_at": "2027-01-15T01:37:36Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
-      "title": "Prefill Qwen during dictation, verify token batches on Adreno 840 and accelerate Smart projections on SM8850"
+      "commit": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
+      "title": "Rank Dev Plus tap corrections and swipes with the on-device HexTypingLM 38M model"
     }
   ]
 }
