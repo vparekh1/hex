@@ -1,38 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.21",
-  "source": "8d1a0a7264bab43e4ee87bfa1fb6e8fcaf5fb5ed",
-  "previous": "e044d91b7b3fbcbe6e6fc40b272ed3ccdb7a2047",
-  "plus": "73b22262ca71eaa1c3d869905a39ba99f3f8d4fa",
-  "previous_plus": "c07cd2d07ad444674533b11df566cd8bfb0888fc",
-  "inputs": "8e4be522943eae16de3c108786eaa9ae1238b1f8061199a8c7c31f5934e80e01",
-  "previous_inputs": "32d603b4864da103db5bed250ad44ead75da26714bca0c992cd951badb4aa57c",
-  "run_id": 53177456023,
-  "nightly_number": 32,
-  "run_number": 21,
-  "artifact_id": 18417262468,
-  "version_code": 26,
+  "version": "0.2.4-dev-plus.22",
+  "source": "2096f79feda2da8405099a78fd3530df4b3220df",
+  "previous": "8d1a0a7264bab43e4ee87bfa1fb6e8fcaf5fb5ed",
+  "plus": "c10af6cefe922c64176079139289cf9be6baf3c0",
+  "previous_plus": "73b22262ca71eaa1c3d869905a39ba99f3f8d4fa",
+  "inputs": "d0a83bf58adaddef206c1c3653f79e2dab32776e9b19d3088e9c6ca2961b14b5",
+  "previous_inputs": "8e4be522943eae16de3c108786eaa9ae1238b1f8061199a8c7c31f5934e80e01",
+  "run_id": 53183166749,
+  "nightly_number": 33,
+  "run_number": 22,
+  "artifact_id": 18420855280,
+  "version_code": 27,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53177456023/artifacts/18417262468",
-  "sha256": "3f35d648666761e95ee7dc0e0904122f18abbf32c69b8fe4066d0607131b60da",
-  "created_at": "2027-01-01T18:22:57Z",
-  "expires_at": "2027-01-15T18:22:52Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53183166749/artifacts/18420855280",
+  "sha256": "e990e409ad2ab326b9a885c05a19980696aac4867822b533b1b8fc9657c2a567",
+  "created_at": "2027-01-01T19:13:45Z",
+  "expires_at": "2027-01-15T19:13:41Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "73b22262ca71eaa1c3d869905a39ba99f3f8d4fa",
-      "title": "Recover missed Android text copies with screenshots enabled and retry transient clipboard reads"
-    },
-    {
-      "repository": "vparekh1/hex",
-      "commit": "5dadf38aef9490ddaebc5b6a249ca060472c4803",
-      "title": "Rank 256 on-device English Parakeet hints from typing, corrections, contacts and the active draft"
-    },
-    {
-      "repository": "vparekh1/hex",
-      "commit": "eecb2c516a67063eb67feeb8dbe541d24c8b329d",
-      "title": "Score multi-piece Parakeet phrases across token boundaries and verify the 256-hint decoder"
+      "commit": "c10af6cefe922c64176079139289cf9be6baf3c0",
+      "title": "Personalize English predictions and Parakeet with the existing journal and simplify Dev Plus Labs"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-26-18417262468/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-27-18420855280/Hex-Dev-Plus.apk"
 }
