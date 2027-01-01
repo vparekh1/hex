@@ -1,7 +1,7 @@
 package ly.anoma.hex.keyboard
 
 import java.io.File
-import javax.imageio.ImageIO
+import java.io.DataInputStream
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,14 +21,40 @@ class DevPlusGifTest {
         for (line in rows) {
             val fields = line.split('\t')
             assertEquals(4, fields.size)
-            ImageIO.createImageInputStream(File(root, fields.first() + ".gif")).use { input ->
-                val reader = ImageIO.getImageReaders(input).next()
-                try {
-                    reader.input = input
-                    assertEquals("gif", reader.formatName.lowercase())
-                    assertTrue(reader.getNumImages(true) > 1)
-                    assertTrue(reader.getWidth(0) <= 512)
-                } finally { reader.dispose() }
+            val file = File(root, fields.first() + ".gif")
+            DataInputStream(file.inputStream().buffered()).use { input ->
+                assertTrue(file.name, frames(input) > 1)
+            }
+        }
+    }
+
+    // Android's test classpath has no desktop ImageIO. Walk GIF89a blocks
+    // so compressed pixels containing a separator cannot count as frames.
+    private fun frames(input: DataInputStream): Int {
+        fun byte() = input.readUnsignedByte()
+        fun size() = byte() + (byte() shl 8)
+        fun skip(length: Int) = assertEquals(length, input.skipBytes(length))
+        fun palette(flags: Int) {
+            if (flags and 128 != 0) skip(6 shl (flags and 7))
+        }
+        fun blocks() {
+            var count = byte()
+            while (count != 0) { skip(count); count = byte() }
+        }
+        val header = ByteArray(6)
+        input.readFully(header)
+        assertEquals("GIF89a", header.decodeToString())
+        assertTrue(size() in 1..512 && size() in 1..512)
+        val flags = byte()
+        skip(2)
+        palette(flags)
+        var frames = 0
+        while (true) {
+            when (byte()) {
+                0x21 -> { skip(1); blocks() }
+                0x2c -> { skip(8); palette(byte()); skip(1); blocks(); frames++ }
+                0x3b -> return frames
+                else -> error("Invalid GIF block")
             }
         }
     }
