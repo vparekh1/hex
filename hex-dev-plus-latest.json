@@ -1,27 +1,27 @@
 {
-  "version": "0.2.4-dev-plus.5",
+  "version": "0.2.4-dev-plus.6",
   "source": "256f9a2f06dc97c67f489e36769eea037509068e",
   "previous": "256f9a2f06dc97c67f489e36769eea037509068e",
-  "plus": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
-  "previous_plus": "eaa62b34df54543fa8a0d357fdbfde7ea413a7ee",
-  "inputs": "c9f0f79c5a65c788ea3c3d978c28d43abd9755843615514e13a20797255af345",
-  "previous_inputs": "404b5f7c07fbcaa79a02d09062bb3e9bffea29cdfc8d44b45a9711a59b289534",
-  "run_id": 53068821910,
-  "nightly_number": 7,
-  "run_number": 5,
-  "artifact_id": 18374025033,
-  "version_code": 10,
+  "plus": "6ac22866a358fc3c1e76913160b2ef51953de609",
+  "previous_plus": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
+  "inputs": "c0572cac1575cbec6336ca849120904c72991b45840b49a920d4727ad2a71a9a",
+  "previous_inputs": "c9f0f79c5a65c788ea3c3d978c28d43abd9755843615514e13a20797255af345",
+  "run_id": 53070199887,
+  "nightly_number": 8,
+  "run_number": 6,
+  "artifact_id": 18374760619,
+  "version_code": 11,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53068821910/artifacts/18374025033",
-  "sha256": "3058a2e854c091d4625496f563454e781a874be87bc32c34bc970a0257371777",
-  "created_at": "2027-01-01T01:37:38Z",
-  "expires_at": "2027-01-15T01:37:36Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53070199887/artifacts/18374760619",
+  "sha256": "42fb894826217b47408a35397ef87f3e26dd91ea238d1b298bb1d4ba9b3086be",
+  "created_at": "2027-01-01T01:52:07Z",
+  "expires_at": "2027-01-15T01:52:04Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "17dd1bb4661b27afbea9a01357b2e534568a3cce",
-      "title": "Rank Dev Plus tap corrections and swipes with the on-device HexTypingLM 38M model"
+      "commit": "6ac22866a358fc3c1e76913160b2ef51953de609",
+      "title": "Accelerate English HexTypingLM scoring on SM8850 and add a phone benchmark"
     }
   ]
 }
