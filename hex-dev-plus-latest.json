@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.33",
+  "version": "0.2.4-dev-plus.34",
   "source": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
   "previous": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
-  "plus": "15a2b81dcd3e19db449d5c8bc3e3def666fa184a",
-  "previous_plus": "39c19380c89c985722a2cd8c9cc891537b40ec6d",
-  "inputs": "a42383f0feb6f10db3df730414821c7279f9dc08202d5788867fbe2c3d069df1",
-  "previous_inputs": "3c54e24a73644277ee755a2d86cb7db6e14847480211d8111486ab9baa6d2ce2",
-  "run_id": 53241910352,
-  "nightly_number": 46,
-  "run_number": 33,
-  "artifact_id": 18443541684,
-  "version_code": 38,
+  "plus": "551059242529cc318da398f30fcb77c6c3d0bd5e",
+  "previous_plus": "15a2b81dcd3e19db449d5c8bc3e3def666fa184a",
+  "inputs": "168f3cac843165db17a63c312bfd8085a483c9cd247f15e42763d280ebce9c07",
+  "previous_inputs": "a42383f0feb6f10db3df730414821c7279f9dc08202d5788867fbe2c3d069df1",
+  "run_id": 53245033243,
+  "nightly_number": 47,
+  "run_number": 34,
+  "artifact_id": 18444461928,
+  "version_code": 39,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53241910352/artifacts/18443541684",
-  "sha256": "e2cbe7b4538c527f02a9aa28b94d88ed6298bc2f7381b6b05d6c47a42729728e",
-  "created_at": "2027-01-02T03:36:37Z",
-  "expires_at": "2027-01-16T03:36:32Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53245033243/artifacts/18444461928",
+  "sha256": "7d4735fb5fccad52d22557b9adf6ba8f2d75018989b45c3e59c3557e9415444d",
+  "created_at": "2027-01-02T04:03:41Z",
+  "expires_at": "2027-01-16T04:03:38Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "15a2b81dcd3e19db449d5c8bc3e3def666fa184a",
-      "title": "Overlap verified native reuse with model downloads and skip unchanged Rust builds"
+      "commit": "551059242529cc318da398f30fcb77c6c3d0bd5e",
+      "title": "Keep GIF results scrolled in place on More and Earlier"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-38-18443541684/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-39-18444461928/Hex-Dev-Plus.apk"
 }
