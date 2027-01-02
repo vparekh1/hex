@@ -757,6 +757,9 @@ internal fun HexSettings(setup: Setup, speech: SpeechPreferences, typing: Typing
                             Label("Keyboard tools and media", muted = true, size = 14, mod = Modifier.padding(start = 16.dp))
                             Card {
                                 if (BuildConfig.DEBUG) {
+                                    Toggle("Transcribe audio or video", "Tap the music note on the keyboard to insert speech from a local file. Up to 30 minutes. Uses your dictation settings.",
+                                        remember(revision) { typing.transcribeFiles }, noteLines = Int.MAX_VALUE) { typing.transcribeFiles = it }
+                                    Rule()
                                     GifSettings(typing, revision)
                                     Rule()
                                 }

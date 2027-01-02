@@ -191,6 +191,47 @@ class HexKeyboard : InputMethodService() {
     internal val engine get() = gifEngine ?: editorEngine
     internal val canOpenGifs get() = imageField && gifEditor == null && feedback.gifKeyboard
 
+    internal val transcribingFile get() = capture.importing
+    private var recordingRequest: String? = null
+    private var recordingTarget: RecordingTarget? = null
+    internal val canTranscribeFile get() = BuildConfig.DEBUG && feedback.transcribeFiles &&
+        gifEditor == null && !engine.secure && fieldType.first and android.text.InputType.TYPE_MASK_CLASS == android.text.InputType.TYPE_CLASS_TEXT
+
+    private fun recordingEditor(): RecordingEditor? {
+        if (!inField || !canTranscribeFile || currentInputConnection == null) return null
+        return RecordingEditor(fieldPackage ?: return null, currentInputBinding?.uid ?: return null, fieldId,
+            fieldType.first, engine.selectionStart, engine.selectionEnd)
+    }
+
+    internal fun pickRecording() {
+        if (capture.phase != SpeechPhase.Idle) return
+        val origin = recordingEditor() ?: return
+        val target = RecordingTarget(origin, field.current)
+        // Snapshot preferences and allowed hints before DocumentsUI gets focus.
+        val options = dictationOptions()
+        recordingRequest = RecordingPickerActivity.open(this) { file ->
+            recordingRequest = null
+            if (!feedback.transcribeFiles || capture.phase != SpeechPhase.Idle) {
+                runCatching { file.close() }
+                return@open
+            }
+            recordingTarget = target
+            nextEnglish = null
+            if (target.accepts(recordingEditor(), field.current)) engine.clearForDictation()
+            capture.transcribeFile(file, options) { text, heard, written, note ->
+                if (text == null) {
+                    android.widget.Toast.makeText(this, speechNote(note) ?: "Couldn’t transcribe recording.",
+                        android.widget.Toast.LENGTH_LONG).show()
+                } else if (target.accepts(recordingEditor(), field.current)) {
+                    engine.clearForDictation()
+                    insertSpoken(text, heard ?: text, written)
+                } else {
+                    keep(text, heard ?: text, written, origin.app)
+                }
+            }
+        }
+    }
+
     internal fun startGifSearch(remote: Boolean, query: String) {
         view?.startGifSearch(remote, query)
     }
@@ -255,6 +296,13 @@ class HexKeyboard : InputMethodService() {
             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
         }
         if (key == "gifSuggestions" || key == "tenorGifs") view?.toolsChanged()
+        if (key == "transcribeFiles") {
+            if (!feedback.transcribeFiles) {
+                RecordingPickerActivity.forget(recordingRequest)
+                if (capture.importing) capture.cancel()
+            }
+            view?.toolsChanged()
+        }
         if (key == "gifKeyboard") {
             if (!feedback.gifKeyboard) {
                 view?.reset()
@@ -591,7 +639,7 @@ class HexKeyboard : InputMethodService() {
         view?.finishGifSearch(false, false)
         typeChanged = restarting && fieldType != attribute.inputType to attribute.imeOptions
         fieldType = attribute.inputType to attribute.imeOptions
-        val sameEditor = restarting && inField && capture.phase != SpeechPhase.Idle &&
+        val sameEditor = restarting && inField && !capture.importing && capture.phase != SpeechPhase.Idle &&
             !typeChanged && attribute.packageName == fieldPackage && attribute.fieldId == fieldId &&
             !FieldTyping.of(attribute.inputType, attribute.imeOptions).secure &&
             (attribute.fieldId > 0 || (attribute.initialSelStart == engine.selectionStart && attribute.initialSelEnd == engine.selectionEnd))
@@ -605,6 +653,7 @@ class HexKeyboard : InputMethodService() {
         if (BuildConfig.DEBUG && inField && !imageField) privateUntil = System.currentTimeMillis()
         engine.startInput(attribute, keepState = sameEditor)
         inField = true
+        recordingTarget?.returnedTo(recordingEditor(), field.current)
         syncClipboardAccess()
     }
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
@@ -974,6 +1023,7 @@ class HexKeyboard : InputMethodService() {
      * drop the text. */
     private fun collapsedLeaves() = onSwitch() && switcher.returns && kept == null
     private fun showStatus(phase: SpeechPhase, note: String?) {
+        if (phase == SpeechPhase.Idle) recordingTarget = null
         // Hands-free dictation can outlast the display timeout; a hidden IME would cancel it.
         window?.window.keepAwake(phase)
         val spoken = speechNote(note)
@@ -1191,6 +1241,7 @@ class HexKeyboard : InputMethodService() {
         if (level >= TRIM_MEMORY_RUNNING_LOW) { neural?.clear(); SpeechModel.releaseSoon() }
     }
     override fun onDestroy() {
+        RecordingPickerActivity.forget(recordingRequest)
         view?.finishGifSearch(false, false)
         neural?.close()
         if (BuildConfig.DEBUG) contacts.clear()

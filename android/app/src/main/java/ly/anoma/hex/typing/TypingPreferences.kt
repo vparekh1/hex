@@ -49,6 +49,10 @@ internal class TypingPreferences(private val prefs: SharedPreferences, private v
         get() = prefs.getBoolean("gifSuggestions", false)
         set(value) { prefs.edit().putBoolean("gifSuggestions", value).apply() }
 
+    var transcribeFiles: Boolean
+        get() = prefs.getBoolean("transcribeFiles", false)
+        set(value) { prefs.edit().putBoolean("transcribeFiles", value).apply() }
+
     var gifKeyboard: Boolean
         get() = prefs.getBoolean("gifKeyboard", false)
         set(value) { prefs.edit().putBoolean("gifKeyboard", value).apply() }

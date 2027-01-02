@@ -6,6 +6,10 @@
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <application>
+        <activity android:name=".keyboard.RecordingPickerActivity" android:exported="false"
+            android:theme="@style/HexSheet" android:taskAffinity="" android:excludeFromRecents="true"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale" />
         <provider android:name="ai.onnxruntime.TelemetryInitializer" tools:node="remove" />
         <service android:name=".speech.ParakeetService" android:exported="false" android:process=":parakeet_htp" />
         <provider android:name=".keyboard.ClipboardImageProvider" android:authorities="${applicationId}.clipboard"

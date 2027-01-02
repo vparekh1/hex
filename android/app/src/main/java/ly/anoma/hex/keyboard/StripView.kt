@@ -75,6 +75,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     // Keep GIF beside Settings in the tools row, or beside the menu when suggestions replace the tools.
     private val toolGif = gifButton()
     private val gifKey = gifButton()
+    private val toolRecording = recordingButton()
+    private val recordingKey = recordingButton()
     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection.
     private val toolsRow = object : LinearLayout(context) {
@@ -129,6 +131,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
 
     private val well = FrameLayout(context)
     private val scope = DotScopeView(context)
+    private val fileStatus = TextView(context)
     private val cancelKey = FrameLayout(context)
     private val hexKey = FrameLayout(context)
     private val hexFace = View(context)
@@ -216,7 +219,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         inlineArea.visibility = GONE
         idleRow.addView(inlineArea, LinearLayout.LayoutParams(0, -1, 1f))
         toolsRow.gravity = Gravity.CENTER_VERTICAL
-        listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolGif, toolUndo).forEach {
+        listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolGif, toolRecording, toolUndo).forEach {
             toolsRow.addView(it, LinearLayout.LayoutParams(dp(40), -1))
         }
         toolsRow.visibility = GONE
@@ -280,6 +283,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         copyRow.visibility = GONE
         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
         idleRow.addView(gifKey, LinearLayout.LayoutParams(dp(42), dp(40)).apply { gravity = Gravity.CENTER_VERTICAL })
+        idleRow.addView(recordingKey, LinearLayout.LayoutParams(dp(40), -1))
         idleRow.addView(menuKey, LinearLayout.LayoutParams(dp(42), -1))
         doneKey.apply {
             text = context.getString(R.string.keyboard_menu_done)
@@ -299,6 +303,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         well.background = shape(color(R.color.sheet), pill / 2f)
         well.clipToOutline = true
         well.addView(scope, LayoutParams(-1, -1).apply { marginStart = dp(10); marginEnd = dp(10) })
+        fileStatus.apply {
+            visibility = GONE
+            useInter(500)
+            setTextColor(ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f)
+            gravity = Gravity.CENTER
+            text = "Transcribing file…"
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        well.addView(fileStatus, LayoutParams(-1, -1))
         // TalkBack says "Recording" as the bar appears and "Transcribing" when it changes (a live region:
         // a pane title would stay behind as the keyboard window's name).
         scope.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -518,7 +532,8 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val chips = idle && !choosing && !spoken && !noted && !undo &&
             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
         val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
-        val gif = idle && !compact && !choosing && !noted && !spoken && !undo && !chips && ime.canOpenGifs
+        val media = idle && !compact && !choosing && !noted && !spoken && !undo && !chips
+        val gif = media && ime.canOpenGifs
         val swap = line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
         val pinned = swap && toolsPinned
         val show = line && !pinned
@@ -579,6 +594,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val reaction = if (gif && ime.feedback.gifSuggestions) ime.engine.gifReaction else null
         toolGif.suggest(reaction)
         gifKey.suggest(reaction)
+        val files = media && ime.canTranscribeFile
+        toolRecording.visibility = if (files && tools.isNotEmpty()) VISIBLE else GONE
+        recordingKey.visibility = if (files && tools.isEmpty()) VISIBLE else GONE
         toolGif.visibility = if (gif && tools.isNotEmpty()) VISIBLE else GONE
         gifKey.visibility = if (gif && tools.isEmpty()) VISIBLE else GONE
         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
@@ -658,6 +676,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val wasIdle = idleRow.visibility == VISIBLE
         idle = phase == SpeechPhase.Idle
         val processing = phase == SpeechPhase.Transcribing
+        val importing = processing && ime.transcribingFile
+        fileStatus.visibility = if (importing) VISIBLE else GONE
+        scope.visibility = if (importing) GONE else VISIBLE
         if (!menuVisible) { statusText.isClickable = false; statusText.text = hint }
         if (idle != wasIdle) showIdle(idle)
         spinner.visibility = if (processing) VISIBLE else GONE
@@ -745,6 +766,10 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
     }
+
+    private fun recordingButton() = toolButton(R.drawable.ic_recording_note, R.string.keyboard_transcribe_file) {
+        ime.pickRecording()
+    }.apply { visibility = GONE }
 
     private fun gifButton() = GifButton(context) { reaction ->
         host.flushRollover()

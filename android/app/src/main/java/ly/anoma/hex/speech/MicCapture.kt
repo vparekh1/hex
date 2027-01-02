@@ -2,6 +2,7 @@ package ly.anoma.hex.speech
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -15,6 +16,7 @@ import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 import ly.anoma.hex.BuildConfig
@@ -145,6 +147,9 @@ internal class MicCapture(
 ) {
     private inner class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
         val job = jobs.incrementAndGet()
+        // Hand off the descriptor exactly once, including cancellation before the worker starts.
+        val source = AtomicReference<AssetFileDescriptor?>()
+        var fileResult: ((String?, String?, SpeechOptions, String?) -> Unit)? = null
         @Volatile var finish = false
         @Volatile var cancelled = false
         /** The keyboard's field went away: its notes aren't shown in the next one. */
@@ -197,14 +202,14 @@ internal class MicCapture(
     @Volatile private var decoding: Ticket? = null
     var phase = SpeechPhase.Idle
         private set
-    /** Whether a new dictation can start: nothing holds the microphone. */
-    val canStart get() = active == null
+    val importing get() = queue.any { it.fileResult != null }
+    val canStart get() = active == null && !importing
 
     /** [field]: the keyboard's number for the field it is spoken in, handed back with the text. [end]: the recording
      * also stops by itself once the speech ends (null: only ✓ or the time limit ends it). [audio]: the context the
      * microphone is opened with, so Android counts it for the app that asked (null: Hex's own). */
     fun start(options: SpeechOptions, field: Int = 0, end: SpeechEnd? = null, audio: Context? = null) {
-        if (active != null) return
+        if (!canStart) return
         val ticket = Ticket(options, field, end, audio)
         if (place == DictationPlace.Keyboard) DevPlusCleanup.prepare(context, options)
         DictationSounds.prepare(context)?.let { ticket.sounds = true; ticket.guardMs = it; ticket.startPending = true }
@@ -266,7 +271,10 @@ internal class MicCapture(
         if (sound && discarded?.sounds == true) DictationSounds.play(SoundCue.Cancel)
         active?.cancelled = true
         active = null
-        queue.forEach { it.cancelled = true }
+        queue.forEach {
+            it.cancelled = true
+            it.source.getAndSet(null)?.let { file -> runCatching { file.close() } }
+        }
         queue.clear()
         decoding?.takeIf { it.cancelled }?.let { recognizer.abort(it.job) }
         publish(SpeechPhase.Idle)
@@ -296,6 +304,12 @@ internal class MicCapture(
         var shown: String? = null
         while (queue.firstOrNull()?.done == true) {
             val next = queue.removeFirst()
+            val result = next.fileResult
+            if (result != null) {
+                result(next.text, next.heard, next.written ?: next.options, next.note)
+                // Imports have no microphone Stop event or real-time performance sample.
+                continue
+            }
             if (!next.left) shown = next.note ?: shown
             next.text?.let { insert(it, next.heard ?: it, next.written ?: next.options, next.field) }
             sound(next)
@@ -400,23 +414,73 @@ internal class MicCapture(
         queue.addLast(ticket)
         publish(current())
         transcriber.execute {
-            if (tail != null) decodeSection(ticket, tail, false)
-            ticket.rambler?.flush(context, ticket.written ?: ticket.options, ticket.sections, ticket.spent?.ran,
-                false, { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
-                { ticket.cancelled }, { ticket.cleanupNote = it })
-            if (ticket.cancelled) return@execute
-            when {
-                ticket.missing && ticket.sections.isEmpty() -> complete(ticket, ticket.sectionNote, failed = true)
-                ticket.sections.isEmpty() -> complete(ticket, "No speech heard")
-                else -> {
-                    val message = if (ticket.missing) "Some audio could not be transcribed"
-                        else dictationNote(note, ticket.sectionNote) ?: ticket.cleanupNote?.let {
-                            if (ticket.streamed) "Check section cleanup in Dictation settings." else it
-                        }
-                    complete(ticket, message, ticket.sections.toString(), ticket.raw.toString(), ticket.written)
-                }
+            finishSections(ticket, tail, note)
+        }
+    }
+
+    private fun finishSections(ticket: Ticket, tail: ShortArray?, note: String?) {
+        if (tail != null) decodeSection(ticket, tail, false)
+        ticket.rambler?.flush(context, ticket.written ?: ticket.options, ticket.sections, ticket.spent?.ran,
+            false, { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
+            { ticket.cancelled }, { ticket.cleanupNote = it })
+        if (ticket.cancelled) return
+        when {
+            ticket.missing && (ticket.fileResult != null || ticket.sections.isEmpty()) -> complete(ticket, ticket.sectionNote, failed = true)
+            ticket.sections.isEmpty() -> complete(ticket, "No speech heard")
+            else -> {
+                val message = if (ticket.missing) "Some audio could not be transcribed"
+                    else dictationNote(note, ticket.sectionNote) ?: ticket.cleanupNote?.let {
+                        if (ticket.streamed) "Check section cleanup in Dictation settings." else it
+                    }
+                complete(ticket, message, ticket.sections.toString(), ticket.raw.toString(), ticket.written)
             }
         }
+    }
+
+    /** Files share the microphone's segmentation, recognition and cleanup, but
+     * need neither audio focus nor a microphone permission or Stop deadline. */
+    fun transcribeFile(file: AssetFileDescriptor, options: SpeechOptions,
+                       result: (String?, String?, SpeechOptions, String?) -> Unit) {
+        check(BuildConfig.DEBUG && place == DictationPlace.Keyboard && phase == SpeechPhase.Idle)
+        val ticket = Ticket(options, 0, null, null)
+        ticket.fileResult = result
+        ticket.source.set(file)
+        queue.addLast(ticket)
+        publish(SpeechPhase.Transcribing)
+        transcriber.execute {
+            val source = ticket.source.getAndSet(null) ?: return@execute
+            try {
+                val sections = stream(options)
+                source.use {
+                    if (ticket.cancelled) return@execute
+                    DevPlusCleanup.prepare(context, options)
+                    recognizer.prepare(options)
+                    RecordingAudio.read(source, { ticket.cancelled }) { pcm, n ->
+                        var energy = 0.0
+                        for (i in 0 until n) energy += pcm[i].toDouble() * pcm[i]
+                        sections.add(pcm, n, sqrt(energy / n) / 32768.0) {
+                            decodeSection(ticket, it, true)
+                            if (ticket.missing) throw RecordingAudio.Error("Couldn’t transcribe the full recording.")
+                        }
+                    }
+                }
+                if (!ticket.cancelled) finishSections(ticket, sections.finish(), null)
+            } catch (e: RecordingAudio.Error) {
+                complete(ticket, e.note, failed = true)
+            } catch (_: Exception) {
+                complete(ticket, "Can’t read this file. Try another audio or video recording.", failed = true)
+            } catch (_: LinkageError) {
+                complete(ticket, "Speech model unavailable", failed = true)
+            }
+        }
+    }
+
+    private fun stream(options: SpeechOptions): StreamingPcm {
+        val early = place == DictationPlace.Keyboard && options.clean && options.cleanupMode.usesS1 &&
+            options.style != Style.Verbatim && options.acceptsTypingHints
+        val npu = options.npuEnglish && engineFor(options) == Engine.English
+        return StreamingPcm(BuildConfig.DEBUG, earlyPauses = early || npu, npu = npu,
+            intelligent = early && options.cleanupMode == CleanupMode.Intelligent)
     }
 
     // Transient exclusive audio focus pauses/ducks media while listening, VOICE_RECOGNITION selects Android's
@@ -429,12 +493,7 @@ internal class MicCapture(
         val block = rate / 25
         val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minBuffer > 0)
-        val earlyPauses = place == DictationPlace.Keyboard && ticket.options.run {
-            clean && cleanupMode.usesS1 && !translate && style != Style.Verbatim &&
-                spoken == DictationLanguage.English && candidates.all { it == DictationLanguage.English }
-        }
-        val npu = ticket.options.npuEnglish && engineFor(ticket.options) == Engine.English
-        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu, earlyPauses && ticket.options.cleanupMode == CleanupMode.Intelligent)
+        val sections = stream(ticket.options)
         val pcm = ShortArray(block)
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

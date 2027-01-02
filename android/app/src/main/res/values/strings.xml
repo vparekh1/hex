@@ -8,6 +8,8 @@
     <string name="voice_only">Voice only</string>
     <string name="back">Back</string>
 
+    <string name="keyboard_transcribe_file" translatable="false">Transcribe audio or video</string>
+
     <!-- Setup -->
     <string name="setup_on_device" formatted="false">100% on device</string>
     <string name="setup_welcome_title">Talk instead of type,\nin any app.</string>
