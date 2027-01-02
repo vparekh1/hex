@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.26",
+  "version": "0.2.4-dev-plus.27",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
   "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "70e89686a0f3f8ed0e23a5f5f52f60624890fb0e",
-  "previous_plus": "e196459d7bdf3ad381cfac60d1253717b883d468",
-  "inputs": "75dfadef7d98e47c324c956c88dcc11567abdac50a210618274244238176e416",
-  "previous_inputs": "758f881182d0923bda2b54669b50684d0bc555d281e50bdb1ba29866f789d2b5",
-  "run_id": 53212527652,
-  "nightly_number": 39,
-  "run_number": 26,
-  "artifact_id": 18430403940,
-  "version_code": 31,
+  "plus": "b77a707c13e0fe691abdfeeeea28cc0f5d29a9e8",
+  "previous_plus": "70e89686a0f3f8ed0e23a5f5f52f60624890fb0e",
+  "inputs": "f4d7443379ce93552be0c54f157796da6299cd28b52dedd99fab1c6926bd7132",
+  "previous_inputs": "75dfadef7d98e47c324c956c88dcc11567abdac50a210618274244238176e416",
+  "run_id": 53218620663,
+  "nightly_number": 40,
+  "run_number": 27,
+  "artifact_id": 18433304434,
+  "version_code": 32,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53212527652/artifacts/18430403940",
-  "sha256": "5f6bc09a53525d438f8c01937b46c0bb3e04de3dce904c0050f8c394b63c67d5",
-  "created_at": "2027-01-01T23:17:43Z",
-  "expires_at": "2027-01-15T23:17:39Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53218620663/artifacts/18433304434",
+  "sha256": "f48ed7ee3f0643cd3a5f8e586658b37ff42793a9b530bf46f8ec3bf4aee66f78",
+  "created_at": "2027-01-02T00:08:11Z",
+  "expires_at": "2027-01-16T00:08:08Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "70e89686a0f3f8ed0e23a5f5f52f60624890fb0e",
-      "title": "Carry context across streamed Rambler sections, rescore English speech with HexTypingLM and measure cleanup in Labs"
+      "commit": "b77a707c13e0fe691abdfeeeea28cc0f5d29a9e8",
+      "title": "Compare streamed and whole Rambler cleanup in Labs, allow overlap edits and learn spoken product codes"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-31-18430403940/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-32-18433304434/Hex-Dev-Plus.apk"
 }
