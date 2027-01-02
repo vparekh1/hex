@@ -15,6 +15,10 @@ internal class MediaTile(context: Context) : ImageView(context) {
     private var pending: (() -> Unit)? = null
     private var visible = false
 
+    // Preview workers must be able to abandon a scrolled-away tile without calling View APIs.
+    @Volatile var attached = false
+        private set
+
     fun loadWhenVisible(load: () -> Unit) {
         pending = load
         if (isAttachedToWindow) refresh()
@@ -45,11 +49,13 @@ internal class MediaTile(context: Context) : ImageView(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        attached = true
         viewTreeObserver.addOnScrollChangedListener(scroll)
         viewTreeObserver.addOnGlobalLayoutListener(layout)
     }
 
     override fun onDetachedFromWindow() {
+        attached = false
         viewTreeObserver.removeOnScrollChangedListener(scroll)
         viewTreeObserver.removeOnGlobalLayoutListener(layout)
         visible = false

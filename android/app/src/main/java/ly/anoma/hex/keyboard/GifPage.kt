@@ -1,13 +1,13 @@
 package ly.anoma.hex.keyboard
 
-import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.ViewTreeObserver
 import android.view.inputmethod.EditorInfo
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
 import ly.anoma.hex.R
@@ -19,8 +19,6 @@ import kotlin.math.roundToInt
 internal class GifPage(private val ime: HexKeyboard, private val body: LinearLayout, private val close: () -> Unit) {
     private companion object {
         const val columns = 3
-        const val pageRows = 3
-        const val pageSize = columns * pageRows
         val network = Executors.newFixedThreadPool(3) { Thread(it, "Hex Tenor") }
     }
     private val app = ime.applicationContext
@@ -30,10 +28,8 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
     private var results: List<TenorGif>? = null
     private var busy = false
     private var category = "All"
-    private var offset = 0
     private var query = ""
     private var catalog = emptyList<Reaction>()
-    private val playing = mutableListOf<AnimatedImageDrawable>()
     @Volatile private var generation = 0
 
     fun open(remote: Boolean = ime.feedback.tenorGifs, term: String = "") {
@@ -60,8 +56,6 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
     private fun stop() {
         generation++
         busy = false
-        playing.forEach { it.stop() }
-        playing.clear()
         body.removeAllViews()
     }
 
@@ -70,7 +64,6 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         editor = null
         results = null
         category = "All"
-        offset = 0
         query = ""
         catalog = emptyList()
     }
@@ -98,7 +91,6 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         category = group
         query = ""
         results = null
-        offset = 0
         render()
     }
 
@@ -151,48 +143,90 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             "Saved", "Recent" -> GifLibrary.list(app, category).mapNotNull { id -> catalog.find { it.id == id } }
             else -> catalog.filter { it.category == category }
         }
-        val saved = GifLibrary.list(app, "Saved")
-        if (offset >= items.size) offset = 0
-        if (items.isEmpty()) body.addView(label(when (category) {
-            "Saved" -> "Hold a GIF to save it."
-            "Recent" -> "GIFs you send will appear here."
-            "Mine" -> "Import GIFs in Labs › Keyboard."
-            else -> "No matching GIFs"
-        }))
-        val rows = items.drop(offset).take(pageSize).chunked(columns)
-        val rowHeight = dp(88)
-        for (batch in rows) {
-            val row = LinearLayout(context)
-            body.addView(row)
-            for (index in 0 until columns) {
+        if (items.isEmpty()) {
+            body.addView(label(when (category) {
+                "Saved" -> "Hold a GIF to save it."
+                "Recent" -> "GIFs you send will appear here."
+                "Mine" -> "Import GIFs in Labs › Keyboard."
+                else -> "No matching GIFs"
+            }))
+        } else {
+            body.addView(GifGrid(items, sources, GifLibrary.list(app, "Saved").toSet()))
+            body.addView(label("Hold to save"))
+        }
+    }
+
+    // Reserve each row's height up front so scrolling never replaces results or shifts
+    // the viewport. Keep only nearby tiles and their decoded previews in memory.
+    private inner class GifGrid(
+        private val items: List<Reaction>,
+        private val sources: Map<String, TenorGif>,
+        private val saved: Set<String>,
+    ) : LinearLayout(body.context) {
+        private val request = generation
+        private val rowHeight = dp(88)
+        private val bounds = Rect()
+        private val scroll = ViewTreeObserver.OnScrollChangedListener { updateRows() }
+        private val layout = ViewTreeObserver.OnGlobalLayoutListener { updateRows() }
+        private var retained = IntRange.EMPTY
+
+        init {
+            orientation = VERTICAL
+            repeat((items.size + columns - 1) / columns) {
+                addView(LinearLayout(context), -1, rowHeight)
+            }
+        }
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            viewTreeObserver.addOnScrollChangedListener(scroll)
+            viewTreeObserver.addOnGlobalLayoutListener(layout)
+        }
+
+        override fun onDetachedFromWindow() {
+            viewTreeObserver.removeOnScrollChangedListener(scroll)
+            viewTreeObserver.removeOnGlobalLayoutListener(layout)
+            // A detached preview request is cancelled. Rebind on a later attach.
+            for (index in retained) (getChildAt(index) as LinearLayout).removeAllViews()
+            retained = IntRange.EMPTY
+            super.onDetachedFromWindow()
+        }
+
+        private fun updateRows() {
+            if (!isShown || !getLocalVisibleRect(bounds)) return
+            val first = (bounds.top / rowHeight - 2).coerceAtLeast(0)
+            val last = ((bounds.bottom - 1) / rowHeight + 2).coerceAtMost(childCount - 1)
+            if (first == retained.first && last == retained.last) return
+            val next = first..last
+            for (index in retained) {
+                if (index !in next) (getChildAt(index) as LinearLayout).removeAllViews()
+            }
+            for (index in next) {
+                if (index !in retained) bindRow(getChildAt(index) as LinearLayout, index * columns)
+            }
+            retained = next
+        }
+
+        private fun bindRow(row: LinearLayout, start: Int) {
+            repeat(columns) { index ->
                 val view = MediaTile(context).apply {
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                row.addView(view, LinearLayout.LayoutParams(0, rowHeight, 1f))
-                val item = batch.getOrNull(index) ?: continue
+                row.addView(view, LayoutParams(0, rowHeight, 1f))
+                val item = items.getOrNull(start + index) ?: return@repeat
+                val source = sources[item.id]
                 view.contentDescription = item.title + if (item.id in saved) ", saved" else ""
                 view.isFocusable = true
-                val request = generation
                 KeyboardWork.animations++
                 view.loadWhenVisible {
-                    if (current(request) && (!remote || online(request))) {
+                    if (current(request) && (source == null || online(request))) {
                         KeyboardWork.animationRequests++
-                        load(item, view, sources[item.id])
+                        load(item, view, source)
                     }
                 }
             }
         }
-        // Keep the footer at the same height on a short last page. Otherwise Android
-        // clamps the scroll position to the shorter content during layout.
-        if (offset > 0 && rows.size < pageRows) {
-            body.addView(Space(context), -1, (pageRows - rows.size) * rowHeight)
-        }
-        val footer = LinearLayout(context).apply { gravity = Gravity.CENTER }
-        if (offset > 0) footer.addView(label("‹ Earlier") { offset -= pageSize; render(keepScroll = true) })
-        footer.addView(label("Hold to save"))
-        if (items.size > offset + pageSize) footer.addView(label("More ›", true) { offset += pageSize; render(keepScroll = true) })
-        body.addView(footer)
     }
 
     private fun fetchResults() {
@@ -217,24 +251,26 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
 
     private fun load(item: Reaction, view: MediaTile, remote: TenorGif?) {
         val request = generation
+        fun active() = request == generation && view.attached
         val cached = remote == null || catalog.any { it.id == item.id }
         val worker = if (cached) GifLibrary.io else network
         view.setImageResource(android.R.drawable.ic_menu_gallery)
         worker.execute {
-            if (request != generation) return@execute
+            if (!active()) return@execute
             var file: File? = null
             var bytes: ByteArray? = null
             val animation = runCatching {
                 if (remote == null || cached) {
                     GifLibrary.preview(GifLibrary.file(app, item.id).also { file = it })
                 } else {
-                    val preview = Tenor.download(remote.preview, true) { request == generation }
+                    val preview = Tenor.download(remote.preview, true, ::active)
                     if (remote.full == remote.preview) bytes = preview
                     GifLibrary.preview(preview)
                 }
             }.getOrNull()
+            if (!active()) return@execute
             body.post {
-                if (!current(request) || remote != null && !online(request)) return@post
+                if (!active() || !current(request) || remote != null && !online(request)) return@post
                 if (animation == null) {
                     view.contentDescription = "Retry loading " + item.title
                     view.setImageResource(android.R.drawable.ic_popup_sync)
@@ -247,7 +283,6 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                     }
                     return@post
                 }
-                playing.add(animation)
                 view.showPreview(animation)
                 fun select(save: Boolean) {
                     if (busy || !current(request) || remote != null && !online(request)) return
@@ -290,7 +325,7 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             catalog = catalog.filter { it.category != "Tenor" || it.id in retained }
             if (saved && catalog.none { it.id == item.id }) catalog = catalog + item
             Toast.makeText(context, if (saved) "GIF saved" else "GIF unsaved", Toast.LENGTH_SHORT).show()
-            render()
+            render(keepScroll = true)
         } else if (!GifLibrary.accepts(editor)) {
             if (GifLibrary.copy(app, file)) {
                 GifLibrary.mark(app, item.id, false, item.title)
