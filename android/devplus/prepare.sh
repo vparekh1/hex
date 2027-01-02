@@ -2,6 +2,15 @@
 # Run from a Linux host with the Android NDK and the Rust Android target installed.
 set -euo pipefail
 cd "$(dirname "$0")"
+# Stage only the pinned libraries while independent model downloads run.
+# No match or a failed fetch uses the full native build.
+ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
+mkdir -p target
+reuse_pid=
+if [[ ${GITHUB_ACTIONS:-} == true && ${HEX_S1_REBUILD:-0} != 1 ]]; then
+    python3 ../app/src/main/cpp/reuse_native.py "$ndk" > target/native-reuse.txt &
+    reuse_pid=$!
+fi
 bundle=$(mktemp)
 trap 'rm -f "$bundle"' EXIT
 url=https://github.com/anomalyco/hex/releases/download/model-cleanup-tagger-3/HexCleanupTagger-3-onnx.zip
@@ -21,7 +30,6 @@ url=https://github.com/anomalyco/hex/releases/download/ios-typing-lm-v1/HexTypin
 curl --fail --location --retry 3 --silent --show-error "$url" -o "$bundle"
 python3 ../app/src/main/cpp/typing/pack-typing.py "$bundle" "$debug/assets/typing-lm"
 
-ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
 bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$bin/aarch64-linux-android31-clang++" -O3 -std=c++17 -shared -fPIC -fvisibility=hidden -static-libstdc++ \
     -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 ../app/src/main/cpp/typing/typing.cpp -o "$libs/libhextyping.so"
@@ -30,14 +38,15 @@ export CC_aarch64_linux_android="$bin/aarch64-linux-android31-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
-# Only stage S1 files. This can run while Cargo builds the independent cleanup engine.
-s1_pid=
-if [[ ${GITHUB_ACTIONS:-} == true && ${HEX_S1_REBUILD:-0} != 1 ]]; then
-    python3 ../app/src/main/cpp/reuse_s1.py "$ndk" &
-    s1_pid=$!
+reuse=
+if [[ -n $reuse_pid ]] && wait "$reuse_pid"; then
+    reuse=$(<target/native-reuse.txt)
+    echo "Verified native libraries from Dev Plus build 35 ($reuse)"
 fi
-cargo build --locked --release --target aarch64-linux-android
-cp target/aarch64-linux-android/release/libhexcleanup.so "$libs/"
+if [[ $reuse != s1+rust ]]; then
+    cargo build --locked --release --target aarch64-linux-android
+    cp target/aarch64-linux-android/release/libhexcleanup.so "$libs/"
+fi
 "$bin/llvm-nm" -D --defined-only "$libs/libhexcleanup.so" > target/exports.txt
 for method in loadModel runModel unloadModel; do
     grep -F "Java_ly_anoma_hex_speech_DevPlusCleanup_$method" target/exports.txt
@@ -45,9 +54,7 @@ done
 # Run Hex's unchanged policy early, before the longer Gradle build.
 "$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhexcleanup.so" -P ../app/src/main/cpp/check-imports.cmake
 
-# The app, Rust cleanup engine and typing kernels are still built from source.
-# Force a cold build with HEX_S1_REBUILD=1. Any cache miss builds normally.
-if [[ -n $s1_pid ]] && wait "$s1_pid"; then
+if [[ $reuse == s1 || $reuse == s1+rust ]]; then
     for lib in "$libs"/libhexs1*.so; do
         cmake -DNM="$bin/llvm-nm" -DLIB="$lib" -P ../app/src/main/cpp/check-imports.cmake
     done
