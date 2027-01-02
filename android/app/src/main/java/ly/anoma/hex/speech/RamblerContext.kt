@@ -141,7 +141,9 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
                     formatted.substringBefore(' ') == firstWord.replaceFirstChar { it.uppercaseChar() }
                 output.append(if (restoreLowercase) formatted.replaceFirstChar { it.lowercaseChar() } else formatted)
             } else {
-                if (output.isNotEmpty()) {
+                if (output.isNotEmpty() && SpokenText.startsListItem(formatted)) {
+                    if (output.last() != '\n') output.append('\n')
+                } else if (output.isNotEmpty()) {
                     if (join && output.last() == '.') output.setLength(output.length - 1)
                     if (!join && (ended || confirmedPeriod) && output.last().isLetterOrDigit()) output.append('.')
                     output.append(' ')

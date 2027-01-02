@@ -318,6 +318,9 @@ internal object SpokenText {
 
     // Notes
 
+    private val itemMarker = Regex("""^(?:[-*•]|[0-9]{1,3}[.)])[ \t]+""")
+    internal fun startsListItem(text: String) = itemMarker.containsMatchIn(text)
+
     private fun notes(text: String, english: Boolean, language: String?): String {
         if (text.isEmpty()) return ""
         val working = text.replace(Regex("(?i)\\bnew paragraph\\b[,.]?\\s*"), "\n\n")
@@ -326,9 +329,11 @@ internal object SpokenText {
         var lines = working.split('\n')
         if (lines.size == 1) {
             val line = fixSpacing(collapse(lines[0]))
-            val sentences = noteSentences(line)
+            // S1 can return a single list item containing several sentences.
+            // Keep its first marker when turning the rest into separate notes.
+            val sentences = if (startsListItem(line) && line.first().isDigit()) listOf(line) else noteSentences(line)
             val list = colonList(line, english)
-            if (sentences.size >= 2) lines = sentences.map { "- $it" }
+            if (sentences.size >= 2) lines = sentences.map { if (startsListItem(it)) it else "- $it" }
             else if (list != null) lines = listOf(list.first + ":") + list.second.map { "- $it" }
         }
         return lines.joinToString("\n") { line ->

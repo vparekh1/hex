@@ -64,6 +64,15 @@ class DevPlusModesTest {
         }
     }
 
+    @Test fun rollingNotesStartOnNewLinesAndNeverAddASecondMarker() {
+        val output = StringBuilder("First task.")
+        val boundary = RamblerContext.Boundary("", false, true)
+        for (part in listOf("- Send the report. Call Alex.", "2. Check the date.")) {
+            boundary.appendTo(output, SpokenText.style(part, Style.Notes))
+        }
+        assertEquals("First task.\n- Send the report\n- Call Alex\n2. Check the date", output.toString())
+    }
+
     @Test fun onlyRamblerTrimsMatchingSentencesAndKeepsTheReason() {
         val text = "We should leave early. We should leave early. Traffic is heavy."
         assertEquals(text, TranscriptGuard.checked(text, text, false))
