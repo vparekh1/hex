@@ -1,28 +1,33 @@
 {
-  "version": "0.2.4-dev-plus.38",
+  "version": "0.2.4-dev-plus.39",
   "source": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
   "previous": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
-  "plus": "11f3b01645192148e4ced94ef21bea70fb0e6d54",
-  "previous_plus": "49c5de127402de3548aeb548d180fd0689b9a365",
-  "inputs": "729b868fab2db4fcfc10e827eed7e23117216b8d5fffcef340dbbb41b4919ed3",
-  "previous_inputs": "26c986319f79d1dc01370ff755e477c1a66f73618779e7c0c557bf008dbb30c6",
-  "run_id": 53262256365,
-  "nightly_number": 51,
-  "run_number": 38,
-  "artifact_id": 18451063276,
-  "version_code": 43,
+  "plus": "2dd57a3ebbd49bfa2f68ab5f6fb0d3a39e67cf72",
+  "previous_plus": "11f3b01645192148e4ced94ef21bea70fb0e6d54",
+  "inputs": "14961167ca104b9706c0ab3fee7780f183183792138ee52ec9d2424f4a2878c5",
+  "previous_inputs": "729b868fab2db4fcfc10e827eed7e23117216b8d5fffcef340dbbb41b4919ed3",
+  "run_id": 53266413595,
+  "nightly_number": 53,
+  "run_number": 39,
+  "artifact_id": 18453430788,
+  "version_code": 44,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53262256365/artifacts/18451063276",
-  "sha256": "ac44d4173d71123cbfd8eb7179cd42ef9daf5a627169fd53f8ef972f54a535ee",
-  "created_at": "2027-01-02T06:55:33Z",
-  "expires_at": "2027-01-16T06:55:30Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53266413595/artifacts/18453430788",
+  "sha256": "5c39ec8fb0552ffcef30ad01ef02dd96ae363aebf8bee26e0a257c46a1f804aa",
+  "created_at": "2027-01-02T07:37:13Z",
+  "expires_at": "2027-01-16T07:37:07Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "11f3b01645192148e4ced94ef21bea70fb0e6d54",
-      "title": "Transcribe local audio and video from the Dev Plus keyboard toolbar"
+      "commit": "2dd57a3ebbd49bfa2f68ab5f6fb0d3a39e67cf72",
+      "title": "Keep S1 list markers on separate lines across rolling Notes sections"
+    },
+    {
+      "repository": "vparekh1/hex",
+      "commit": "8a8eb96ce79e5518c347a0fb78e209610e1908d9",
+      "title": "Keep successful dictation quiet and use the keyboard style for S1-mini"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-43-18451063276/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-44-18453430788/Hex-Dev-Plus.apk"
 }
