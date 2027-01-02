@@ -1,6 +1,7 @@
 package ly.anoma.hex.typing
 
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /** One pending boundary, never a backlog of typed text. The IME only looks up completed rows.
@@ -20,6 +21,32 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
     private var epoch = 0L
     private var network: Predictor? = null // worker only
     private var loadedEpoch = -1L
+    private var loadedLanguage = ""
+    private var speechRequested = false
+
+    // Worker only. A cold mapping still incurs page faults on the first pass.
+    // The fixed prefix encodes to four tokens, enough to start the Find X9
+    // Ultra's native worker team. Never publish its scores to the keyboard.
+    private fun modelFor(language: String, version: Long, warm: Boolean = false): Predictor {
+        if (loadedEpoch == version && loadedLanguage == language) network?.let { return it }
+        val model = load(language)
+        if (warm) model.predict("I want to")
+        network = model
+        loadedEpoch = version
+        loadedLanguage = language
+        return model
+    }
+
+    /** Live capture never waits for this. Labs can separate startup from scoring. */
+    @Synchronized fun prepareSpeech(): Future<*>? {
+        if (closed) return null
+        speechRequested = true
+        val version = epoch
+        return worker.submit {
+            if (synchronized(this) { closed || epoch != version }) return@submit
+            modelFor("en", version, warm = true)
+        }
+    }
 
     private fun key(text: String) = text.takeLast(96).substringAfterLast('\n').substringAfterLast('\r').trimEnd()
 
@@ -65,7 +92,7 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
                 latest ?: run { running = false; return }
             }
             try {
-                val model = network ?: load(request.language).also { network = it }
+                val model = modelFor(request.language, loadedEpoch)
                 if (synchronized(this) { latest !== request }) continue
                 val result = synchronized(this) { ready.takeIf { latest === request } } ?: model.predict(request.key)
                 val work = synchronized(this) {
@@ -107,12 +134,13 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         val deadline = System.nanoTime() + 70_000_000L
         val task = synchronized(this) {
             if (closed || running) return null
+            speechRequested = true
             val version = epoch
             worker.submit<Boolean?> {
                 fun expired() = System.nanoTime() >= deadline ||
                     synchronized(this) { closed || epoch != version }
                 if (expired()) return@submit null
-                val model = (network ?: load("en")) as? TypingNetwork ?: return@submit null
+                val model = modelFor("en", version) as? TypingNetwork ?: return@submit null
                 model.prefersSpelling(context, heard, spelling, ::expired).takeUnless { expired() }
             }
         }
@@ -124,7 +152,8 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
     }
 
     @Synchronized fun clear() {
-        if (latest == null) return
+        if (closed || latest == null && !speechRequested) return
+        speechRequested = false
         epoch++
         latest = null
         ready = null

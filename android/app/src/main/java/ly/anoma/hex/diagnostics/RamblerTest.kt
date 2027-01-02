@@ -5,6 +5,7 @@ import ly.anoma.hex.speech.*
 import ly.anoma.hex.typing.NeuralContext
 import ly.anoma.hex.typing.TypingNetwork
 import java.util.concurrent.CancellationException
+import java.util.concurrent.TimeUnit
 import kotlin.math.sqrt
 
 /** Fixed inputs only. No microphone, current editor, personal vocabulary, or
@@ -58,6 +59,13 @@ internal object RamblerTest {
             val report = StringBuilder("Rambler test · English · Initial S1-mini backend · ${S1Worker.current(app).engine.label}\n")
             report.appendLine("Fixed text checks, including a simulated then/than acoustic tie. No microphone.")
             DevPlusCleanup.prepare(app, options)
+            val warmStart = now()
+            val warm = neural.prepareSpeech()
+            val ready = try {
+                warm?.get(2, TimeUnit.SECONDS)
+                warm != null
+            } catch (_: Exception) { false }
+            report.appendLine("38M warm-up · ${if (ready) "${ms(now() - warmStart)} ms" else "unavailable"}")
             var passed = 0
             for ((i, case) in cases.withIndex()) {
                 checkActive(cancelled)

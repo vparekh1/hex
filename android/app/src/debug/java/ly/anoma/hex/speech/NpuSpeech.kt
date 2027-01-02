@@ -13,6 +13,16 @@ import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
+internal enum class TdtState { Off, Ready, Rebuild, Retry }
+
+internal fun tdtState(selected: String?, compiled: String?, failed: String?, identity: String,
+                      installed: Boolean, encoderReady: Boolean): TdtState = when {
+    selected == null -> TdtState.Off
+    failed == identity || !installed -> TdtState.Retry
+    compiled == identity && encoderReady -> TdtState.Ready
+    else -> TdtState.Rebuild
+}
+
 /** App process. The probe and speech calls share one bounded connection. Only
  * setup can compile the graphs. Never make the recorder wait for the probe. */
 internal object NpuSpeech {
@@ -20,7 +30,11 @@ internal object NpuSpeech {
         "a894e1b553c518d61ba00bac82e9b055efe04252035002546926108231799cae",
         "https://qaihub-public-assets.s3.us-west-2.amazonaws.com/qai-hub-models/models/parakeet_tdt/releases/v0.70.0/parakeet_tdt-onnx-float.zip",
         "zip", wifiFirst = true)
-    fun refresh(app: Context) { if (S1Worker.elite) store.refresh(app) }
+    fun refresh(app: Context) {
+        if (!S1Worker.elite) return
+        store.refresh(app)
+        enabled(app) // Restore an opted-in install even before the keyboard opens.
+    }
     private const val revision = "tdt-v3-0.70.0-ort129-qnn251-hybrid1"
     private fun prefs(app: Context) = app.getSharedPreferences("parakeet-npu", Context.MODE_PRIVATE)
     private val verified get() = revision + Build.FINGERPRINT
@@ -32,19 +46,35 @@ internal object NpuSpeech {
     private var idle: ScheduledFuture<*>? = null
     private var connection: Connection? = null
 
-    fun enabled(app: Context) = S1Worker.elite && prefs(app).getString("enabled", null) == verified &&
-        ModelStore.english.installed(app) != null
+    // Older builds stored the last verified identity in "enabled". Its presence
+    // means the user opted in. Only an explicit disable clears that preference.
+    @Synchronized fun enabled(app: Context): Boolean {
+        if (!S1Worker.elite || testing.value) return false
+        val settings = prefs(app)
+        val selected = settings.getString("enabled", null) ?: return false
+        if (!SpeechPreferences(app).fastEnglish || ModelStore.english.installed(app) == null) return false
+        val state = tdtState(selected, settings.getString("compiled", null), settings.getString("failed", null),
+            verified, tdtDirectory(app).isDirectory, tdtEncoderReady(tdtCache(app)))
+        if (state == TdtState.Rebuild) probe(app.applicationContext)
+        return state == TdtState.Ready
+    }
 
-    private fun select(app: Context, on: Boolean, reason: String) {
-        prefs(app).edit().putString("enabled", if (on) verified else null).apply()
-        note.value = reason
+    // A driver failure must not start a probe loop on every keyboard event.
+    @Synchronized private fun failed(app: Context, version: Int, stage: String) {
+        if (version != generation.get()) return
+        val settings = prefs(app)
+        settings.edit().remove("compiled").putString("failed", verified).apply()
+        val retry = if (settings.contains("enabled")) "Switch off and on to retry." else "Switch on to retry."
+        note.value = "$stage · Using Faster English on CPU. $retry"
         change.value++
     }
 
-    fun disable(app: Context) {
+    @Synchronized fun disable(app: Context) {
         if (!S1Worker.elite) return
         generation.incrementAndGet()
-        select(app, false, "")
+        prefs(app).edit().remove("enabled").remove("failed").apply()
+        note.value = ""
+        change.value++
         if (store.downloading || store.state.value == ModelStore.State.WaitingForWifi) store.delete(app)
         worker.execute { close() }
     }
@@ -71,6 +101,7 @@ internal object NpuSpeech {
     }
 
     private fun call(app: Context, command: Int, data: Bundle, closeCall: ((String) -> Unit)? = null, cancelled: () -> Boolean): String? {
+        val version = generation.get()
         val probe = command == PROBE_TDT
         if (!probe && (!enabled(app) || cancelled())) return null
         val stage = AtomicReference("Connecting")
@@ -104,7 +135,7 @@ internal object NpuSpeech {
                 this.data = data
             })
             while (!channel.lost && SystemClock.elapsedRealtime() < deadline) {
-                if (cancelled() || !probe && !enabled(app)) { close(); return null }
+                if (cancelled() || generation.get() != version) { close(); return null }
                 try {
                     val result = answer.get(50, TimeUnit.MILLISECONDS)
                     idle = worker.schedule({ close() }, 90, TimeUnit.SECONDS)
@@ -118,27 +149,30 @@ internal object NpuSpeech {
             answer.cancel(false)
         }
         close()
-        if (!cancelled()) {
-            prefs(app).edit().remove("compiled").apply()
-            select(app, false, "$stage · Using Faster English on CPU. Switch on to retry.")
-        }
+        if (!cancelled()) failed(app, version, stage.get())
         return null
     }
 
-    private fun probe(app: Context) {
+    @Synchronized private fun probe(app: Context) {
         if (!testing.compareAndSet(false, true)) return
         val version = generation.get()
         note.value = "Preparing one-time check"
         worker.execute {
             try {
                 close()
-                val reuse = prefs(app).getString("compiled", null) == verified && tdtCache(app).resolve("encoder.onnx").isFile
+                if (generation.get() != version) return@execute
+                val reuse = prefs(app).getString("compiled", null) == verified && tdtEncoderReady(tdtCache(app))
+                // An interrupted compile must never be mistaken for a verified graph.
+                if (!reuse) prefs(app).edit().remove("compiled").apply()
                 val result = call(app, PROBE_TDT, Bundle().apply { putBoolean("reuse", reuse) }) { generation.get() != version }
-                if (result == null) prefs(app).edit().remove("compiled").apply()
-                if (result != null && generation.get() == version && SpeechPreferences(app).fastEnglish && ModelStore.english.installed(app) != null) {
-                    store.delete(app)
-                    prefs(app).edit().putString("compiled", verified).apply()
-                    select(app, true, result)
+                synchronized(this) {
+                    if (result != null && generation.get() == version && SpeechPreferences(app).fastEnglish &&
+                        ModelStore.english.installed(app) != null) {
+                        store.delete(app)
+                        prefs(app).edit().putString("compiled", verified).putString("enabled", verified)
+                            .remove("failed").apply()
+                        note.value = result
+                    }
                 }
             } finally {
                 testing.value = false
@@ -160,6 +194,7 @@ internal object NpuSpeech {
 
     fun decode(app: Context, pcm: ShortArray, count: Int, hints: List<String>, closeCall: ((String) -> Unit)?, cancelled: () -> Boolean): String? {
         if (!enabled(app) || testing.value || count !in 1280..ParakeetFeatures.limit || cancelled()) return null
+        val version = generation.get()
         val task = worker.submit<String?> {
             val bytes = ByteArray(count * 2)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcm, 0, count)
@@ -175,7 +210,7 @@ internal object NpuSpeech {
         } catch (_: Exception) {
             task.cancel(true)
             if (!cancelled()) {
-                select(app, false, "Speech timed out · Using Faster English on CPU. Switch on to retry.")
+                failed(app, version, "Speech timed out")
                 worker.execute { close() }
             }
             null
@@ -190,13 +225,16 @@ internal object NpuSpeech {
         val busy by testing.collectAsState()
         val revision by change.collectAsState()
         val installed = remember(revision) { tdtDirectory(app).isDirectory }
-        val on = remember(revision) { enabled(app) }
+        val on = remember(revision) { prefs(app).contains("enabled") }
+        val retry = remember(revision) { prefs(app).getString("failed", null) == verified }
         val ready = installed || state == ModelStore.State.Ready
         Rule()
         val info = when {
             busy -> "Keep Hex open. $status…"
             !fallbackReady -> "Download Faster English first for CPU fallback."
             status.isNotBlank() -> status
+            on && retry -> "NPU check failed. Using Faster English on CPU. Switch off and on to retry."
+            on && !installed -> "Download Parakeet again to restore NPU dictation."
             on -> "English · Parakeet 0.6B with Hexagon NPU encoder and CPU decoding. Switch off for Faster English."
             !ready -> "Optional NVIDIA Parakeet TDT 0.6B v3 for English. Download over Wi-Fi first."
             else -> "Switch on to check the NPU encoder and CPU decoder with a built-in speech clip. Allow up to four minutes. Faster English stays available."

@@ -317,6 +317,68 @@ class DevPlusContextTest {
         } finally { context.close() }
     }
 
+    @Test fun speechWarmupRunsOffThreadOnceAndNeverPublishesASuggestion() {
+        val caller = Thread.currentThread()
+        val loads = AtomicInteger()
+        val passes = AtomicInteger()
+        val context = NeuralContext { language ->
+            assertNotSame(caller, Thread.currentThread())
+            assertEquals("en", language)
+            loads.incrementAndGet()
+            NeuralContext.Predictor { text ->
+                assertEquals("I want to", text)
+                passes.incrementAndGet()
+                TypingScores { _, _ -> 1.0 }
+            }
+        }.forLanguage("en")
+        try {
+            repeat(2) { checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS) }
+            assertEquals(1, loads.get())
+            assertEquals(1, passes.get())
+            assertNull(context.lookup("I want to"))
+            context.clear()
+            checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+            assertEquals(2, loads.get())
+            assertEquals(2, passes.get())
+        } finally { context.close() }
+        assertNull(context.prepareSpeech())
+    }
+
+    @Test fun failedWarmupLeavesTypingAvailable() {
+        val loads = AtomicInteger()
+        val context = NeuralContext {
+            if (loads.incrementAndGet() == 1) throw UnsatisfiedLinkError("test")
+            NeuralContext.Predictor { TypingScores { _, _ -> 2.0 } }
+        }.forLanguage("en")
+        try {
+            val first = checkNotNull(context.prepareSpeech())
+            val failure = runCatching { first.get(3, TimeUnit.SECONDS) }.exceptionOrNull()
+            assertTrue(failure?.cause is UnsatisfiedLinkError)
+            context.prefetch("Hello")
+            checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+            assertNotNull(context.lookup("Hello"))
+            assertEquals(2, loads.get())
+        } finally { context.close() }
+    }
+
+    @Test fun speechReusesEnglishTypingWithoutChangingItsRowOrLayout() {
+        val loads = mutableListOf<String>()
+        val context = NeuralContext { language ->
+            loads.add(language)
+            NeuralContext.Predictor { TypingScores { _, _ -> 1.0 } }
+        }
+        try {
+            for (language in listOf("en", "fr")) {
+                context.forLanguage(language).prefetch("Hello")
+                checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+                val row = checkNotNull(context.lookup("Hello"))
+                checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+                assertSame(row, context.forLanguage(language).lookup("Hello"))
+            }
+            assertEquals(listOf("en", "fr", "en"), loads)
+        } finally { context.close() }
+    }
+
     @Test fun releasedTokenizer() {
         assumeTrue(assets.isDirectory)
         val tokenizer = TypingTokens(File(assets, "tokens.bin").inputStream())

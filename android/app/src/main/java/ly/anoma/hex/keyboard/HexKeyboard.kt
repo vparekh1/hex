@@ -776,6 +776,7 @@ class HexKeyboard : InputMethodService() {
         val kind = FieldTyping.of(editor.inputType, editor.imeOptions)
         if (!FieldWords.allowed(kind.secure, kind.words, kind.keyEvents, kind.learns)) return options
         if (rambler && kind.allowsContext(editor.inputType)) {
+            neural.prepareSpeech()
             options = options.copy(ramblerRanker = VoiceRanker(neural::prefersSpelling))
         }
         if (npu && kind.allowsContext(editor.inputType)) {

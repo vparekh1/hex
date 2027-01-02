@@ -21,7 +21,10 @@ internal const val RUN_TDT = 3
 internal const val TDT_PROGRESS = 4
 
 internal fun tdtDirectory(context: Context) = File(context.noBackupFilesDir, "parakeet-0.70.0")
-internal fun tdtCache(context: Context) = File(context.codeCacheDir, "parakeet-0.70.0")
+// Android clears codeCacheDir on APK replacement. Keep the QNN graph and its
+// external data together, separate from the three original ONNX models.
+internal fun tdtCache(context: Context) = File(context.noBackupFilesDir, "parakeet-qnn")
+internal fun tdtEncoderReady(cache: File) = File(cache, "encoder.onnx").let { it.isFile && it.length() > 0 }
 
 /** Extract only the authenticated model data. Preserve relative ONNX external data paths. */
 internal fun unpackTdt(archive: File, directory: File) {

@@ -75,8 +75,39 @@ class DevPlusNpuTest {
         }
     }
 
+    @Test fun upgradeKeepsOptInAndRebuildsOnlyMissingOrIncompatibleEncoders() {
+        val dir = createTempDirectory().toFile()
+        try {
+            val cache = File(dir, "parakeet-qnn")
+            val encoder = File(cache, "encoder.onnx")
+            val identity = "model-runtime-firmware"
+            fun state(selected: String? = identity, compiled: String? = identity, failed: String? = null,
+                      current: String = identity, installed: Boolean = true) =
+                tdtState(selected, compiled, failed, current, installed, tdtEncoderReady(cache))
+
+            // Build 33 saved a verified preference but Android removed its code cache.
+            assertEquals(TdtState.Off, state(selected = null))
+            assertEquals(TdtState.Rebuild, state())
+            assertTrue(cache.mkdir())
+            assertTrue(encoder.createNewFile())
+            assertEquals(TdtState.Rebuild, state())
+            encoder.writeText("graph")
+            assertEquals(TdtState.Rebuild, state(compiled = null))
+            assertEquals(TdtState.Ready, state())
+            assertEquals(TdtState.Off, state(selected = null))
+            assertEquals(TdtState.Rebuild, state(current = "new-runtime"))
+            assertEquals(TdtState.Rebuild, state(current = "new-firmware"))
+            assertEquals(TdtState.Retry, state(installed = false))
+            assertEquals(TdtState.Retry, state(compiled = null, failed = identity))
+            assertEquals(TdtState.Rebuild, state(compiled = null, failed = identity, current = "new-firmware"))
+            assertEquals(TdtState.Off, state(selected = null, installed = false))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun onlyTheEncoderUsesQnnAndReopensFromTheCompiledCache() {
-        val cache = File("codeCache")
+        val cache = File("parakeet-qnn")
         val models = listOf("encoder", "decoder", "joint").associateWith { File("model/${it}_onnx/$it.onnx") }
         val encoder = tdtGraph("encoder", models, cache, compile = true)
         assertTrue(encoder.npu)
