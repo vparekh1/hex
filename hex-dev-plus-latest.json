@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.29",
+  "version": "0.2.4-dev-plus.30",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
   "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "ef6c09b01509a7819c85a69ec48e2092865fdb97",
-  "previous_plus": "617c159efb786f13e71238e83c1ca1f32a3cd661",
-  "inputs": "958a7231ff5c19f0f304337661a81b980d66961788a4f27727dbafff0fbaf0b5",
-  "previous_inputs": "fbc697a443dac9683c78c9d0db5d224db55e379c7550ebaf8788bf45d000b678",
-  "run_id": 53230851456,
-  "nightly_number": 42,
-  "run_number": 29,
-  "artifact_id": 18438454826,
-  "version_code": 34,
+  "plus": "4fadbe8cbbc2f0a75daaa4008f804d967a7b3ee2",
+  "previous_plus": "ef6c09b01509a7819c85a69ec48e2092865fdb97",
+  "inputs": "b93dff8e28d4efbb9b92c4aabb51477d0f2a9d85f0eb4c521acfa77d707d9ce6",
+  "previous_inputs": "958a7231ff5c19f0f304337661a81b980d66961788a4f27727dbafff0fbaf0b5",
+  "run_id": 53232467360,
+  "nightly_number": 43,
+  "run_number": 30,
+  "artifact_id": 18439439306,
+  "version_code": 35,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53230851456/artifacts/18438454826",
-  "sha256": "a9c8dbbe1c3348d5a6ce4759f3a7375da5e6a6b92d567068a7a89ae052b5f669",
-  "created_at": "2027-01-02T02:01:15Z",
-  "expires_at": "2027-01-16T02:01:09Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53232467360/artifacts/18439439306",
+  "sha256": "672b6439b509eaf92f75ca0a34505848254038fdb620a3d00f88b81fa98a8531",
+  "created_at": "2027-01-02T02:19:28Z",
+  "expires_at": "2027-01-16T02:19:26Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "ef6c09b01509a7819c85a69ec48e2092865fdb97",
-      "title": "Keep Parakeet NPU enabled across APK upgrades and prewarm English Rambler scoring"
+      "commit": "4fadbe8cbbc2f0a75daaa4008f804d967a7b3ee2",
+      "title": "Add toolbar GIF search with the full Hex keyboard and a double-chevron menu button"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-34-18438454826/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-35-18439439306/Hex-Dev-Plus.apk"
 }
