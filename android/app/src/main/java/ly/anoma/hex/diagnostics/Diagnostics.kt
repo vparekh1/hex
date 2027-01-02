@@ -619,7 +619,11 @@ internal fun ranOn(ran: RanOn) = when (ran) {
 
 /** The last real dictation's durations (MicCapture's [DictationTimes]), or that there was none since Hex started. */
 internal fun lastDictationLines(t: DictationTimes?): String = buildString {
-    val details = if (t?.rambler != null) "timings and counts only" else "durations only"
+    val details = when {
+        t != null && t.fallbacks.isNotEmpty() -> "timings, counts and fallback reasons"
+        t?.rambler != null -> "timings and counts only"
+        else -> "durations only"
+    }
     append("Last dictation ($details, held in memory until Hex's process ends; a dictation discarded with ✕ isn't counted; nothing said or typed):")
     if (t == null) { append(" none since Hex started\n"); return@buildString }
     append('\n')
@@ -648,6 +652,7 @@ internal fun lastDictationLines(t: DictationTimes?): String = buildString {
     append("recording stopped ${t.stoppedMs} ms, decode started ${t.decodeStartedMs} ms, decode finished ${t.decodeEndedMs} ms, ")
     append(t.insertedMs?.let { "text inserted $it ms" } ?: "no text inserted").append('\n')
     t.rambler?.let { append("  ").append(it.summary()).append('\n') }
+    for (reason in t.fallbacks) append("  Fallback · ").append(reason).append('\n')
     val wall = t.decodeEndedMs - t.decodeStartedMs
     append("  decode $wall ms")
     if (timings != null) {

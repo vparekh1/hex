@@ -87,11 +87,12 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
         page = next; title(s(next.title)); body.removeAllViews(); if (!again) scrollTo(0, 0)
         when (next) {
             Page.Home -> {
+                if (BuildConfig.DEBUG) row("Cleanup mode", more(prefs.cleanupMode.name)) { show(Page.Cleanup) }
+                row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 if (ime.clipboardPageAllowed)
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
                 if (ime.canOpenGifs)
                     row(s(R.string.keyboard_gifs), s(R.string.keyboard_menu_arrow)) { gifPage() }
-                row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
                 if (prefs.translation && prefs.translatable)
                     row(s(R.string.keyboard_menu_next_dictation),
@@ -104,7 +105,6 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
                 if ((prefs.language?.let { listOf(it) } ?: prefs.automaticCandidates).all { SpokenCleanup.supports(it.code) })
                     row(s(R.string.keyboard_menu_clean), onOff(prefs.clean)) { prefs.clean = !prefs.clean; home() }
                 else row(s(R.string.keyboard_menu_clean), s(R.string.keyboard_menu_clean_unavailable)) {}
-                if (BuildConfig.DEBUG) row("Cleanup mode", more(prefs.cleanupMode.name)) { show(Page.Cleanup) }
                 row(s(R.string.keyboard_menu_translate), onOff(prefs.translation)) {
                     prefs.translation = !prefs.translation; ime.nextEnglish = null; home()
                 }

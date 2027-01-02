@@ -68,5 +68,27 @@ internal fun transcribe(engine: Engine, pcm: ShortArray, count: Int, abandoned: 
  * terms themselves. */
 internal fun whisperPrompt(vocabulary: List<String>) = vocabulary.takeIf { it.isNotEmpty() }?.joinToString(", ")
 
-/** A dictation shows one note. The 1-minute stop ([recording]) explains words that are missing, so it wins. */
-internal fun dictationNote(recording: String?, engine: String?) = recording ?: engine
+/** Keep warnings about lost audio separate from recoveries across all sections of one recording.
+ * Only fixed fallback descriptions go into Diagnostics, never recognition or rewrite text. */
+internal class DictationNotes(private val place: DictationPlace) {
+    var failure: String? = null
+    private var engineNote: String? = null
+    private val reasons = linkedSetOf<String>()
+    val fallbacks: Set<String> get() = reasons.toSet()
+
+    fun fallback(reason: String) { reasons.add(reason) }
+
+    fun decoded(note: String?, ran: RanOn?) {
+        // The daily low-memory notice can be suppressed even when an earlier chunk fell back.
+        if (place == DictationPlace.Keyboard) {
+            if (ran == RanOn.LowMemory || note == LOW_MEMORY_NOTE) fallback(LOW_MEMORY_NOTE)
+            if (note == LOW_MEMORY_NOTE) return
+        }
+        if (engineNote == null) engineNote = note
+    }
+
+    fun inserted(recording: String?) = when {
+        failure != null -> "Some audio could not be transcribed"
+        else -> recording ?: engineNote
+    }
+}

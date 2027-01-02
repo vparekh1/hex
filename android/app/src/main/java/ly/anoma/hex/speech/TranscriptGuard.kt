@@ -4,20 +4,27 @@ import java.text.Normalizer
 import java.util.Locale
 
 /** S1-mini by Superwhisper uses a fixed control line, not free-form commands.
- * Both modes use its prose profile. Rambler removes adjacent repeated sentences
+ * Both modes follow the selected style. Rambler removes adjacent repeated sentences
  * only after the model has punctuated them. Both modes allow number and punctuation changes.
  */
 internal object TranscriptGuard {
-    private const val prefix = "<|im_start|>system\nYou are a text normalizer for speech-to-text transcripts. " +
+    private const val system = "<|im_start|>system\nYou are a text normalizer for speech-to-text transcripts. " +
         "The input begins with a control line specifying the styling, structure, and context settings; " +
         "clean the transcript to match those settings and output only the cleaned text.<|im_end|>\n" +
-        "<|im_start|>user\n[Styling: semi-formal] [Structure: prose] [Context: general]\n"
+        "<|im_start|>user\n"
+
+    private fun prefix(style: Style) = system + when (style) {
+        Style.Polished -> "[Styling: semi-formal] [Structure: prose] [Context: general]\n"
+        Style.Casual -> "[Styling: semi-casual] [Structure: prose] [Context: general]\n"
+        Style.Notes -> "[Styling: semi-formal] [Structure: lists] [Context: general]\n"
+        Style.Verbatim -> error("Verbatim bypasses S1-mini")
+    }
 
     // Q6_K tokenizes the final bracket and newline together. Preparing only the
     // bracket makes the native token-prefix comparison discard the entire context.
-    fun prefill() = prefix.encodeToByteArray()
+    fun prefill(style: Style = Style.Polished) = prefix(style).encodeToByteArray()
 
-    fun prompt(text: String) = ("$prefix$text<|im_end|>\n" +
+    fun prompt(text: String, style: Style = Style.Polished) = ("${prefix(style)}$text<|im_end|>\n" +
         "<|im_start|>assistant\n<think>\n\n</think>\n\n").encodeToByteArray()
 
     private val sentence = Regex("""(?:^|(?<=[.!?]))[ \t]*([^.!?\n]+\.)""")

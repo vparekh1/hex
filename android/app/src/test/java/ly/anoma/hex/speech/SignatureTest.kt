@@ -233,9 +233,11 @@ class FastEnglishRoutingTest {
         val models = Models(EnglishResult.Text("a minute of words"))
         assertEquals(Decoded("a minute of words", RanOn.Faster), models.run(Engine.English, pcm))
         assertEquals(16_000 * 60, models.englishGot.single().second)
-        assertEquals("Stopped at 1 minute", dictationNote("Stopped at 1 minute", LOW_MEMORY_NOTE))
-        assertEquals(LOW_MEMORY_NOTE, dictationNote(null, LOW_MEMORY_NOTE))
-        assertNull(dictationNote(null, null))
+        val notes = DictationNotes(DictationPlace.Home)
+        assertNull(notes.inserted(null))
+        notes.decoded(LOW_MEMORY_NOTE, RanOn.LowMemory)
+        assertEquals("Stopped at 1 minute", notes.inserted("Stopped at 1 minute"))
+        assertEquals(LOW_MEMORY_NOTE, notes.inserted(null))
     }
 }
 

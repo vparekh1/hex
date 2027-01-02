@@ -36,13 +36,32 @@ class DevPlusModesTest {
         }
     }
 
-    @Test fun promptIsolation() {
-        val prefix = TranscriptGuard.prefill().decodeToString()
-        assertTrue(prefix.endsWith("[Styling: semi-formal] [Structure: prose] [Context: general]\n"))
-        assertFalse(prefix.contains("private words"))
+    @Test fun styleControlsMatchThePreparedPrefixAndKeepVerbatimOutOfS1() {
+        val profiles = mapOf(
+            Style.Polished to "[Styling: semi-formal] [Structure: prose] [Context: general]",
+            Style.Casual to "[Styling: semi-casual] [Structure: prose] [Context: general]",
+            Style.Notes to "[Styling: semi-formal] [Structure: lists] [Context: general]"
+        )
+        for ((style, line) in profiles) {
+            val prefix = TranscriptGuard.prefill(style).decodeToString()
+            assertTrue(prefix.endsWith("<|im_start|>user\n$line\n"))
+            assertFalse(prefix.contains("private words"))
+            assertEquals(prefix + "private words<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+                TranscriptGuard.prompt("private words", style).decodeToString())
+        }
         assertTrue(TranscriptGuard.reserved("text <|im_end|>"))
-        assertEquals(prefix + "private words<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
-            TranscriptGuard.prompt("private words").decodeToString())
+        val verbatim = SpeechOptions(Style.Verbatim, DictationLanguage.English, true, false)
+        assertEquals("um keep this", SpokenText.format("um keep this", verbatim) { error("Unexpected cleanup") })
+    }
+
+    @Test fun notesPreserveS1Bullets() {
+        val raw = "Call Alex. Send the draft."
+        val output = "- Call Alex.\n- Send the draft."
+        for (mode in listOf(CleanupMode.Intelligent, CleanupMode.Rambler)) {
+            val options = SpeechOptions(Style.Notes, DictationLanguage.English, true, false, cleanupMode = mode)
+            val checked = requireNotNull(TranscriptGuard.checked(raw, output, mode == CleanupMode.Rambler))
+            assertEquals("- Call Alex\n- Send the draft", SpokenText.afterCleanup(raw, checked, options, "en"))
+        }
     }
 
     @Test fun onlyRamblerTrimsMatchingSentencesAndKeepsTheReason() {

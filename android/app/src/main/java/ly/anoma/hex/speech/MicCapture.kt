@@ -114,7 +114,7 @@ internal fun modelAtTick(tick: Long, prepared: Long, prepareLoaded: Boolean, dec
     else -> ModelAtTick.Loaded
 }
 
-/** The last dictation that reached a speech model, for Labs › Diagnostics: timings and counts only, never what was said or typed.
+/** The last dictation that reached a speech model, for Labs › Diagnostics: timings, counts and fallback reasons, never what was said or typed.
  * Times are ms after ✓ (after recording stopped at the time limit, [tick] false); [insertedMs] is null
  * when no text went in. [timings] are whisper.cpp's (Whisper.timings; null when today's model didn't run, since the
  * faster model gives no split), [cpuMs] the process's processor time during the decode (-1: unreadable), [ran] the
@@ -124,7 +124,7 @@ internal class DictationTimes(val place: DictationPlace, val recordedMs: Long, v
                               val modelReadyMs: Long, val tick: Boolean, val stoppedMs: Long, val decodeStartedMs: Long,
                               val decodeEndedMs: Long, val insertedMs: Long?, val cpuMs: Long, val timings: LongArray?,
                               val ran: RanOn = RanOn.Standard, val threads: Int = 0, val choice: LanguageChoice? = null,
-                              val rambler: RamblerStats? = null)
+                              val rambler: RamblerStats? = null, val fallbacks: Set<String> = emptySet())
 
 /** Held in memory only, so it goes when Hex's process ends; Home and the keyboard share the process. */
 internal val lastDictation = MutableStateFlow<DictationTimes?>(null)
@@ -175,9 +175,7 @@ internal class MicCapture(
             RamblerSession(options.ramblerRanker) else null
         val sections = StringBuilder()
         val raw = StringBuilder()
-        var sectionNote: String? = null
-        var cleanupNote: String? = null
-        var missing = false
+        val notes = DictationNotes(place)
         var streamed = false
         // Labs › Dictation sounds, as it was when the dictation started: whether it plays them, the start sound's length
         // plus START_GUARD_EXTRA_MS, whether the start sound is still to play or be dropped, when the zeroed head of the
@@ -351,7 +349,7 @@ internal class MicCapture(
             if (ticket.preparedAt != 0L) ms(ticket.preparedAt) else 0,
             ticket.tickAt != 0L, ms(ticket.stoppedAt), ms(spent.startedAt), ms(spent.endedAt),
             if (inserted != 0L) ms(inserted) else null, spent.cpuMs, spent.timings, spent.ran, spent.threads, spent.choice,
-            ticket.rambler?.stats)
+            ticket.rambler?.stats, ticket.notes.fallbacks)
     }
 
     /** This is queued directly from the recorder. No microphone read waits on a model.
@@ -373,12 +371,12 @@ internal class MicCapture(
             val appended = if (rambler != null) {
                 rambler.append(context, options, ticket.sections, raw, ticket.spent?.ran, closeCall, more,
                     stop = { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
-                    cancelled = { ticket.cancelled }, note = { ticket.cleanupNote = it }, audioMs = pcm.size / 16)
+                    cancelled = { ticket.cancelled }, note = ticket.notes::fallback, audioMs = pcm.size / 16)
             } else {
                 val formatted = if (place == DictationPlace.Keyboard) {
                     SpokenText.format(raw, options) { spoken ->
                         DevPlusCleanup.clean(context, spoken, options, ticket.spent?.ran.let { it == RanOn.Faster || it == RanOn.Npu },
-                            note = { ticket.cleanupNote = it }) { ticket.cancelled }
+                            note = ticket.notes::fallback) { ticket.cancelled }
                     }
                 } else SpokenText.format(raw, options)
                 if (formatted.isNotBlank()) {
@@ -393,16 +391,14 @@ internal class MicCapture(
                 ticket.raw.append(raw)
                 ticket.written = options
             }
-            if (ticket.sectionNote == null) ticket.sectionNote = heard.note
+            ticket.notes.decoded(heard.note, ticket.spent?.ran)
             if (more && !ticket.finish && place == DictationPlace.Keyboard) DevPlusCleanup.prepare(context, options)
         } catch (_: UnsatisfiedLinkError) {
             if (!ticket.cancelled) ticket.rambler?.recover(ticket.sections)
-            ticket.missing = true
-            ticket.sectionNote = "Speech model unavailable"
+            ticket.notes.failure = "Speech model unavailable"
         } catch (_: Exception) {
             if (!ticket.cancelled) ticket.rambler?.recover(ticket.sections)
-            ticket.missing = true
-            ticket.sectionNote = "Couldn’t transcribe. Try again."
+            ticket.notes.failure = "Couldn’t transcribe. Try again."
         } finally {
             decoding = null
         }
@@ -422,18 +418,13 @@ internal class MicCapture(
         if (tail != null) decodeSection(ticket, tail, false)
         ticket.rambler?.flush(context, ticket.written ?: ticket.options, ticket.sections, ticket.spent?.ran,
             false, { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
-            { ticket.cancelled }, { ticket.cleanupNote = it })
+            { ticket.cancelled }, ticket.notes::fallback)
         if (ticket.cancelled) return
         when {
-            ticket.missing && (ticket.fileResult != null || ticket.sections.isEmpty()) -> complete(ticket, ticket.sectionNote, failed = true)
+            ticket.notes.failure != null && (ticket.fileResult != null || ticket.sections.isEmpty()) ->
+                complete(ticket, ticket.notes.failure, failed = true)
             ticket.sections.isEmpty() -> complete(ticket, "No speech heard")
-            else -> {
-                val message = if (ticket.missing) "Some audio could not be transcribed"
-                    else dictationNote(note, ticket.sectionNote) ?: ticket.cleanupNote?.let {
-                        if (ticket.streamed) "Check section cleanup in Dictation settings." else it
-                    }
-                complete(ticket, message, ticket.sections.toString(), ticket.raw.toString(), ticket.written)
-            }
+            else -> complete(ticket, ticket.notes.inserted(note), ticket.sections.toString(), ticket.raw.toString(), ticket.written)
         }
     }
 
@@ -460,7 +451,7 @@ internal class MicCapture(
                         for (i in 0 until n) energy += pcm[i].toDouble() * pcm[i]
                         sections.add(pcm, n, sqrt(energy / n) / 32768.0) {
                             decodeSection(ticket, it, true)
-                            if (ticket.missing) throw RecordingAudio.Error("Couldn’t transcribe the full recording.")
+                            if (ticket.notes.failure != null) throw RecordingAudio.Error("Couldn’t transcribe the full recording.")
                         }
                     }
                 }

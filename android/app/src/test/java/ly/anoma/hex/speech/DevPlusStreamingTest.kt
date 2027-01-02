@@ -1,9 +1,31 @@
 package ly.anoma.hex.speech
 
+import ly.anoma.hex.diagnostics.lastDictationLines
+import ly.anoma.hex.keyboard.undoLook
 import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusStreamingTest {
+    @Test fun recoveredKeyboardSectionsKeepTheUndoLabelAndReportEachFallbackOnce() {
+        val notes = DictationNotes(DictationPlace.Keyboard)
+        assertNull(notes.inserted(null))
+        val timeout = "Intelligent reached its time limit. Kept Smart text."
+        notes.decoded(null, RanOn.LowMemory)
+        assertTrue(LOW_MEMORY_NOTE in notes.fallbacks)
+        notes.decoded(LOW_MEMORY_NOTE, RanOn.LowMemory)
+        notes.fallback(timeout)
+        notes.decoded(null, RanOn.Npu)
+        notes.fallback(timeout)
+        assertTrue(undoLook(shared = notes.inserted(null) != null).label)
+        val report = lastDictationLines(DictationTimes(DictationPlace.Keyboard, 32_000, 31_000,
+            ModelAtTick.Loaded, 0, true, 31, 52, 190, 361, 0, null, RanOn.Npu, fallbacks = notes.fallbacks))
+        assertEquals(listOf("  Fallback · $LOW_MEMORY_NOTE", "  Fallback · $timeout"),
+            report.lines().filter { it.startsWith("  Fallback") })
+        assertEquals("Stopped at 30 minutes", notes.inserted("Stopped at 30 minutes"))
+        notes.failure = "Speech model unavailable"
+        assertEquals("Some audio could not be transcribed", notes.inserted(null))
+    }
+
     @Test fun thirtyMinutesStreamInOrderWithBoundedStandardAndParakeetTails() {
         for (parakeet in listOf(false, true)) {
             val audio = StreamingPcm(true, earlyPauses = parakeet, npu = parakeet, intelligent = parakeet)

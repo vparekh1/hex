@@ -31,7 +31,7 @@ internal object DevPlusCleanup {
         val app = context.applicationContext
         if (options.cleanupMode == CleanupMode.Standard) return
         if (options.cleanupMode != CleanupMode.Intelligent || options.intelligentSmart) worker.execute { ready(app) }
-        if (options.cleanupMode.usesS1) S1Worker.prepare(app)
+        if (options.cleanupMode.usesS1) S1Worker.prepare(app, options.style)
     }
 
     // Private, debug-only A/B switch. Check on a background worker before load.
@@ -99,20 +99,19 @@ internal object DevPlusCleanup {
             stats?.lastWindow = input.count { it.isWhitespace() } + 1
             if (stats != null && !boundary?.prefix.isNullOrBlank() && !expired()) stats.overlaps++
             val result = timed(mode.name, stats) {
-                S1Worker.refine(app, input, mode) { cancelled() || expired() }?.let { output ->
+                S1Worker.refine(app, input, mode, options.style) { cancelled() || expired() }?.let { output ->
                     if (boundary == null) output else boundary.extract(tagged, output)
                 }
             }
             if (result != null && stats != null) stats.accepted++
             if (!cancelled()) when {
                 result == null && expired() -> {
-                    S1Worker.status.value = "${mode.name} reached its time limit. Kept $fallback text."
-                    note(S1Worker.status.value)
+                    val reason = "${mode.name} reached its time limit. Kept $fallback text."
+                    S1Worker.status.value = reason
+                    note(reason)
                 }
                 result == null -> note("${mode.name} could not use this rewrite. Kept $fallback text.")
                 selected.enabled && !S1Worker.current(app).enabled -> note("${selected.engine.label} unavailable. Used CPU.")
-                boundary?.revised == true -> note("${mode.name} revised the preceding text.")
-                mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
             result
         }

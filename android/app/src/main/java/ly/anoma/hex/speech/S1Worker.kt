@@ -316,12 +316,12 @@ internal object S1Worker {
     // Live keyboard requests take priority over a long diagnostics run.
     @Volatile private var liveSession = Any()
 
-    fun prepare(app: Context) {
+    fun prepare(app: Context, style: Style) {
         liveSession = Any()
         if (benchmark.value == null && !current(app).testing) worker.execute {
             runCatching {
                 val prefix = if (DevPlusCleanup.baseline(app)) null
-                    else TranscriptGuard.prefill()
+                    else TranscriptGuard.prefill(style)
                 ready(app, prefix)
             }
         }
@@ -329,14 +329,14 @@ internal object S1Worker {
 
     // Called by the transcription worker. A GPU failure used to skip this
     // section entirely. A recovery gets its own deadline even if the GPU hung.
-    fun refine(app: Context, text: String, mode: CleanupMode, cancelled: () -> Boolean): String? {
+    fun refine(app: Context, text: String, mode: CleanupMode, style: Style, cancelled: () -> Boolean): String? {
         // A recording may already have been open when diagnostics started.
         liveSession = Any()
         fun stopped() = cancelled() || Thread.currentThread().isInterrupted ||
             benchmark.value != null || current(app).testing || !S1Model.installed(app)
         if (stopped() || TranscriptGuard.reserved(text)) return null
         val selected = current(app)
-        val prompt = TranscriptGuard.prompt(text)
+        val prompt = TranscriptGuard.prompt(text, style)
         return S1Rewrite.run(text, mode, selected.enabled, ::stopped,
             attempt = { vulkan -> attempt(app, prompt, vulkan, ::stopped) },
             disableGpu = { issue ->
