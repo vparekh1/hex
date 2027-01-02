@@ -68,6 +68,8 @@ internal class KeyboardEngine(
     private val learnWord: ((String, String) -> Unit)? = null,
     private val neural: NeuralContext? = null,
     private val contacts: () -> SwipeContacts? = { null },
+    // The private GIF query supports inference but never persists learning.
+    private val localSearch: Boolean = false,
 ) {
     private companion object {
         /** The fix and the decoder's readings wait for this pause in typing: working them out costs a
@@ -751,9 +753,9 @@ internal class KeyboardEngine(
 
     private fun contextModel(): NeuralContext? {
         if (neural == null || !feedback.smartContext || !feedback.autocorrect || word?.standIn != false ||
-            secure || !correctingField || !learnsTyping || exactField || keyEventEditor) return null
+            secure || !correctingField || exactField || keyEventEditor) return null
         val info = editor ?: return null
-        if (!FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) return null
+        if (!localSearch && !FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) return null
         return neural.forLanguage(word?.decoder?.model?.language ?: return null)
     }
 

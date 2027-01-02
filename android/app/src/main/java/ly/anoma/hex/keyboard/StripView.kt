@@ -70,10 +70,23 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     private val measurePaint = TextPaint()
     private val dividers = List(2) { View(context) }
     private var offered = arrayOfNulls<String>(3)
-    private val menuKey = TextView(context)
+    private val menuKey = toolButton(R.drawable.ic_chevrons_down, R.string.keyboard_menu) { host.openMenu() }
+    private val doneKey = TextView(context)
+    // Keep GIF beside Settings in the tools row, or beside the menu when suggestions replace the tools.
+    private val toolGif = gifButton()
+    private val gifKey = gifButton()
     // The tools in the hint's place while the strip has nothing else to show (Labs › Keyboard ›
     // Keyboard tools): emoji, paste, Hex's Keyboard settings and undo of the last autocorrection.
-    private val toolsRow = LinearLayout(context)
+    private val toolsRow = object : LinearLayout(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val count = (0 until childCount).count { getChildAt(it).visibility != GONE }
+            if (count > 0) {
+                val slot = minOf(dp(40), MeasureSpec.getSize(widthMeasureSpec) / count)
+                for (i in 0 until childCount) getChildAt(i).layoutParams.width = slot
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
     private val toolEmoji = toolButton(R.drawable.ic_emoji, R.string.keyboard_emoji) { host.openEmoji() }
     private val toolPaste = toolButton(R.drawable.ic_paste, R.string.keyboard_tool_paste) { ime.pasteClipboard() }
     private val toolClipboard = toolButton(R.drawable.ic_clipboard, R.string.keyboard_menu_clipboard) { host.openClipboard() }
@@ -203,7 +216,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         inlineArea.visibility = GONE
         idleRow.addView(inlineArea, LinearLayout.LayoutParams(0, -1, 1f))
         toolsRow.gravity = Gravity.CENTER_VERTICAL
-        listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolUndo).forEach {
+        listOf(toolEmoji, toolPaste, toolClipboard, toolSettings, toolGif, toolUndo).forEach {
             toolsRow.addView(it, LinearLayout.LayoutParams(dp(40), -1))
         }
         toolsRow.visibility = GONE
@@ -266,12 +279,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         copyRow.addView(copyClose, LinearLayout.LayoutParams(dp(40), -1))
         copyRow.visibility = GONE
         idleRow.addView(copyRow, LinearLayout.LayoutParams(0, -1, 1f))
-        menuKey.apply {
+        idleRow.addView(gifKey, LinearLayout.LayoutParams(dp(42), dp(40)).apply { gravity = Gravity.CENTER_VERTICAL })
+        idleRow.addView(menuKey, LinearLayout.LayoutParams(dp(42), -1))
+        doneKey.apply {
+            text = context.getString(R.string.keyboard_menu_done)
+            visibility = GONE
             useInter(550); gravity = Gravity.CENTER; setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14f); setTextColor(ink)
-            setOnClickListener { host.flushRollover(); if (choosing) host.closeMenu() else host.openMenu() }
+            setOnClickListener { host.flushRollover(); host.closeMenu() }
             setPadding(dp(8), 0, dp(8), 0); isFocusable = true; minimumWidth = dp(40)
         }
-        idleRow.addView(menuKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
+        idleRow.addView(doneKey, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, -1))
         if (compact) menuKey.visibility = GONE
         clipKeysRow.gravity = Gravity.CENTER_VERTICAL
         listOf(clipCopy, clipPaste, clipHistory).forEach { clipKeysRow.addView(it, LinearLayout.LayoutParams(dp(36), -1)) }
@@ -501,6 +518,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val chips = idle && !choosing && !spoken && !noted && !undo &&
             (inlineChips.childCount > 0 || inlinePinned.childCount > 0)
         val line = idle && !choosing && !chips && !undo && !noted && offered.any { it != null }
+        val gif = idle && !compact && !choosing && !noted && !spoken && !undo && !chips && ime.canOpenGifs
         val swap = line && ime.feedback.toolsBetweenWords && ime.feedback.keyboardTools && !ime.engine.secure && !compact
         val pinned = swap && toolsPinned
         val show = line && !pinned
@@ -527,8 +545,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         clipHistory.visibility = if (ClipKey.Clipboard in clipKeys) VISIBLE else GONE
         noticeRow.visibility = if (noted) VISIBLE else GONE
         undoBox.visibility = if (undo) VISIBLE else GONE
-        // A note that came with text ("Stopped at 1 minute") shares the line with Undo, which then takes only its width,
-        // and the menu key shrinks to ⋯ as it does beside suggestions, so the note isn't cut short.
+        // A note that came with text ("Stopped at 1 minute") shares the line with Undo, which then takes only its width.
         val shared = undo && spoken
         (undoBox.layoutParams as LinearLayout.LayoutParams).apply {
             if ((weight == 0f) != shared) { width = if (shared) LinearLayout.LayoutParams.WRAP_CONTENT else 0; weight = if (shared) 0f else 1f; undoBox.layoutParams = this }
@@ -559,17 +576,15 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
         slotRow.visibility = if (show) VISIBLE else GONE
         toolsRow.visibility = if (tools.isNotEmpty()) VISIBLE else GONE
+        toolGif.visibility = if (gif && tools.isNotEmpty()) VISIBLE else GONE
+        gifKey.visibility = if (gif && tools.isEmpty()) VISIBLE else GONE
         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
         toolPaste.visibility = if (StripTool.Paste in tools) VISIBLE else GONE
         toolClipboard.visibility = if (StripTool.Clipboard in tools) VISIBLE else GONE
         toolUndo.visibility = if (StripTool.Undo in tools) VISIBLE else GONE
         statusText.visibility = if (idle && !show && !chips && (!undo || spoken) && !noted && tools.isEmpty() && fresh == null) VISIBLE else GONE
-        menuKey.text = context.getString(when {
-            choosing -> R.string.keyboard_menu_done
-            show || shared || chips || clipKeys.isNotEmpty() || copyPart != null -> R.string.keyboard_menu_more
-            else -> R.string.keyboard_menu_open
-        })
-        menuKey.contentDescription = context.getString(if (choosing) R.string.keyboard_menu_done else R.string.keyboard_menu)
+        menuKey.visibility = if (compact || choosing) GONE else VISIBLE
+        doneKey.visibility = if (choosing && !compact) VISIBLE else GONE
     }
     /** A tap on the copy's chip or on its part's inserts it and uses up the copy. A letter
      * still held down types first, which may use the copy up itself. */
@@ -629,7 +644,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
     }
     /** The menu opened: the hint line shows its page's title and goes back a page when tapped. */
     fun menuOpened() { statusText.isClickable = true }
-    fun menuClosed() { statusText.isClickable = false; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
+    fun menuClosed() { statusText.isClickable = false; statusText.text = hint }
     fun title(text: String) { statusText.text = text }
 
     /** Shows [phase]'s strip; [note] says [hint] is a dictation's note. The caller has already closed the menu if
@@ -640,7 +655,7 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         val wasIdle = idleRow.visibility == VISIBLE
         idle = phase == SpeechPhase.Idle
         val processing = phase == SpeechPhase.Transcribing
-        if (!menuVisible) { statusText.isClickable = false; menuKey.text = context.getString(R.string.keyboard_menu_open); statusText.text = hint }
+        if (!menuVisible) { statusText.isClickable = false; statusText.text = hint }
         if (idle != wasIdle) showIdle(idle)
         spinner.visibility = if (processing) VISIBLE else GONE
         check.visibility = if (!idle && !processing) VISIBLE else GONE
@@ -726,6 +741,19 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
             }
             super.onMeasure(widthMeasureSpec, heightMeasureSpec)
         }
+    }
+
+    private fun gifButton() = TextView(context).apply {
+        text = "GIF"
+        useInter(700)
+        gravity = Gravity.CENTER
+        setTextColor(ink)
+        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
+        contentDescription = context.getString(R.string.keyboard_gifs)
+        isFocusable = true
+        background = pressable(android.graphics.Color.TRANSPARENT)
+        visibility = GONE
+        setOnClickListener { host.flushRollover(); host.openGifs() }
     }
 
     /** One of the strip's tools: its icon on the strip's line, with the cancel key's round press. */

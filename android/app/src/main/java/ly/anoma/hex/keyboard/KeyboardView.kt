@@ -101,15 +101,55 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
         params.height = keys.menuHeight
         menu.layoutParams = params
     }
-    fun openMenu() {
+    fun openMenu() = showMenu { menu.home() }
+    private fun showMenu(page: () -> Unit) {
         if (compact || strip.recording) return
         closeEmoji()
         resizeMenu()
         keys.visibility = GONE; menu.visibility = VISIBLE
-        strip.choosing = true; strip.menuOpened(); menu.home(); strip.update()
+        strip.choosing = true; strip.menuOpened(); page(); strip.update()
     }
     fun openLanguageMenu() { openMenu(); menu.language() }
-    fun openGifs() { openMenu(); if (menu.visibility == VISIBLE) menu.gifPage() }
+    fun openGifs(remote: Boolean = ime.feedback.tenorGifs, query: String = "") {
+        if (ime.canOpenGifs) showMenu { menu.gifPage(direct = true, remote = remote, query = query) }
+    }
+
+    private var search: GifSearchBar? = null
+    fun startGifSearch(remote: Boolean, query: String) {
+        if (!ime.canOpenGifs || strip.recording || compact) return
+        closeMenu(configure = false)
+        val bar = GifSearchBar(context, GifSearchSession(remote, query)) { submit -> finishGifSearch(submit) }
+        search = bar
+        addView(bar, 0, LayoutParams(-1, (48 * resources.displayMetrics.density).toInt()))
+        strip.notice(null)
+        strip.undo(false)
+        ime.useGifEditor(bar)
+    }
+
+    fun finishGifSearch(submit: Boolean, returnToGifs: Boolean = true) {
+        val bar = search ?: return
+        search = null
+        if (submit) flushRollover()
+        val query = bar.result(submit)
+        cancelGestures()
+        closeEmoji()
+        closeMenu(configure = false)
+        ime.leaveGifEditor()
+        removeView(bar)
+        bar.disconnect()
+        if (returnToGifs) {
+            ime.engine.configureTyping(keepWord = true)
+            openGifs(bar.session.remote, query)
+        }
+    }
+
+    fun backFromSearch() {
+        when {
+            keys.emojiOpen -> { closeEmoji(); ime.engine.letters() }
+            menu.visibility == VISIBLE -> closeMenu()
+            else -> finishGifSearch(submit = false)
+        }
+    }
     /** The strip's Clipboard tool: the menu's Clipboard page, which going back closes. */
     fun openClipboard() { openMenu(); if (menu.visibility == VISIBLE) menu.clipboardPage(direct = true) }
     fun openAccents(accents: List<String>, from: View) {
@@ -165,5 +205,5 @@ internal class KeyboardView(context: Context, private val ime: HexKeyboard, val 
     fun flushRollover() = keys.flushRollover()
     fun cancelGestures() { strip.cancelGestures(); keys.cancelGestures() }
     /** The editor went away: the next one starts on the letters. */
-    fun reset() { heldAt = null; closeMenu(); closeEmoji() }
+    fun reset() { heldAt = null; finishGifSearch(false, false); closeMenu(); closeEmoji() }
 }

@@ -185,8 +185,42 @@ class HexKeyboard : InputMethodService() {
         if (allowed && (swipe || voice && feedback.voiceContacts)) contacts.refresh() else contacts.clear()
     }
     private val neural = if (BuildConfig.DEBUG) NeuralContext { TypingNetwork.load(applicationContext, it) } else null
-    internal val engine by lazy {
-        KeyboardEngine(InputConnectionTarget(this), feedback, { layoutLanguage }, { typingLanguage },
+    private val editorEngine by lazy { makeEngine(InputConnectionTarget(this)) }
+    private var gifEngine: KeyboardEngine? = null
+    private var gifEditor: GifSearchBar? = null
+    internal val engine get() = gifEngine ?: editorEngine
+    internal val canOpenGifs get() = imageField && gifEditor == null && feedback.gifKeyboard
+
+    internal fun startGifSearch(remote: Boolean, query: String) {
+        view?.startGifSearch(remote, query)
+    }
+
+    internal fun useGifEditor(bar: GifSearchBar) {
+        clearInline()
+        editorEngine.surface = null
+        gifEditor = bar
+        val local = makeEngine(bar.target, localSearch = true)
+        gifEngine = local
+        local.surface = view
+        local.startInput(bar.session.info)
+        local.configureTyping()
+        bar.connect(local)
+        emojiSearchOpen(true)
+    }
+
+    internal fun leaveGifEditor() {
+        if (gifEditor == null) return
+        if (capture.phase != SpeechPhase.Idle) capture.cancel()
+        gifEngine?.surface = null
+        gifEngine?.leave()
+        gifEngine = null
+        gifEditor = null
+        editorEngine.surface = view
+        emojiSearchOpen(false)
+    }
+
+    private fun makeEngine(target: KeyboardTextTarget, localSearch: Boolean = false): KeyboardEngine =
+        KeyboardEngine(target, feedback, { layoutLanguage }, { typingLanguage },
             { SpatialDecoder(TypingModel.sharedAsset(assets, it)) },
             readPersonal = { PersonalWords.read(contentResolver, it, if (feedback.importedWords) ImportedWords.read(this) else emptyList()) },
             background = words, neural = neural, contacts = { if (BuildConfig.DEBUG) contacts.current() else null },
@@ -195,8 +229,7 @@ class HexKeyboard : InputMethodService() {
             adaptiveTouch = { if (feedback.adaptiveTouch) AdaptiveTouchStore.get(this) else null },
             fastTaps = { if (feedback.fastTaps) FastTaps(feedback.fastTapsGain) { feedback.fastTapsGain = it } else null },
             swipeUnavailable = ::swipeUnavailable,
-            learnWord = ::learnWord)
-    }
+            learnWord = ::learnWord, localSearch = localSearch)
     /** Labs › Keyboard › Emoji search's index, read the first time a search opens. */
     internal val emojiSearchIndex by lazy { EmojiSearchIndex(assets, words) }
     private val typingChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -220,6 +253,13 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.VOICE_BAR_ON_SWITCH) { switcherChanged(); modeChanged(keepDictation = true) }
         if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST) {
             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
+        }
+        if (key == "gifKeyboard") {
+            if (!feedback.gifKeyboard) {
+                view?.reset()
+                engine.configureTyping(keepWord = true)
+            }
+            view?.toolsChanged()
         }
         if (key == TypingPreferences.PASSWORD_MANAGER_SUGGESTIONS) clearInline()
         if (key == TypingPreferences.HEIGHT || key == TypingPreferences.CUSTOM_HEIGHT ||
@@ -388,13 +428,17 @@ class HexKeyboard : InputMethodService() {
     internal fun pasteHistory(item: ClipboardItem) {
         if (!clipboardPageAllowed || item.image != null || item.sensitive && !privateCopies ||
             item !in ClipboardHistory.items(this)) return
-        if (currentInputConnection?.commitText(item.pasteText, 1) == true) engine.pasted()
+        pasteCopiedText(item.pasteText)
     }
 
     /** Ordinary clipboard chip and extracted parts stay out of password fields. */
     internal fun pasteCopied(text: String) {
         if (engine.secure) return
-        if (currentInputConnection?.commitText(text, 1) == true) engine.pasted()
+        pasteCopiedText(text)
+    }
+    private fun pasteCopiedText(text: String) {
+        val committed = gifEditor?.paste(text) ?: currentInputConnection?.commitText(text, 1)
+        if (committed == true) engine.pasted()
     }
 
     override fun onCreate() {
@@ -468,6 +512,7 @@ class HexKeyboard : InputMethodService() {
 
     /** The bar for the voice subtype with the lab on, or the collapsed bar, else the full keyboard. */
     private fun inputView(): View {
+        view?.finishGifSearch(false, false)
         bar?.removeCallbacks(pendingLeave)
         val kind = barKind()
         if (kind != null) {
@@ -542,6 +587,7 @@ class HexKeyboard : InputMethodService() {
     private var typeChanged = false
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        view?.finishGifSearch(false, false)
         typeChanged = restarting && fieldType != attribute.inputType to attribute.imeOptions
         fieldType = attribute.inputType to attribute.imeOptions
         val sameEditor = restarting && inField && capture.phase != SpeechPhase.Idle &&
@@ -607,7 +653,7 @@ class HexKeyboard : InputMethodService() {
     override fun onUpdateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int,
                                    candidatesStart: Int, candidatesEnd: Int) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        engine.updateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
+        editorEngine.updateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd)
     }
 
     // Android 11's inline autofill suggestions (Labs › Keyboard › Password manager suggestions): the
@@ -624,7 +670,7 @@ class HexKeyboard : InputMethodService() {
     override fun onCreateInlineSuggestionsRequest(uiExtras: Bundle): InlineSuggestionsRequest? {
         // The voice-only bar has no strip to show chips in: asking would put Android in inline mode
         // where nothing shows them, so the system's own autofill UI would never appear either.
-        if (!feedback.passwordManagerSuggestions || barKind() != null) return null
+        if (gifEditor != null || !feedback.passwordManagerSuggestions || barKind() != null) return null
         val density = resources.displayMetrics.density
         val strip = (if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
             KeyboardMetrics.STRIP_LANDSCAPE else KeyboardMetrics.STRIP) * density
@@ -654,7 +700,7 @@ class HexKeyboard : InputMethodService() {
     /** The service's answer. A tap lets Android fill the field; Hex never reads a login, a code or
      * a card. The unpinned chips fill the scrolling row and the pinned ones sit at its edge. */
     override fun onInlineSuggestionsResponse(response: InlineSuggestionsResponse): Boolean {
-        if (!feedback.passwordManagerSuggestions || barKind() != null) return false
+        if (gifEditor != null || !feedback.passwordManagerSuggestions || barKind() != null) return false
         val strip = view ?: return false
         val suggestions = response.inlineSuggestions
         val split = InlineAutofill.split(suggestions.map { it.info.isPinned })
@@ -679,6 +725,10 @@ class HexKeyboard : InputMethodService() {
 
     /** The strip's Paste tool: the editor's own paste, so Hex never reads the clipboard itself. */
     internal fun pasteClipboard() {
+        if (gifEditor != null) {
+            clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.let { pasteCopiedText(it.toString()) }
+            return
+        }
         if (!engine.secure && currentInputConnection?.performContextMenuAction(android.R.id.paste) == true) engine.pasted()
     }
     /** Labs › Keyboard › Clipboard keys' Copy: the selection, or the whole field when nothing is selected, as an ordinary
@@ -686,6 +736,10 @@ class HexKeyboard : InputMethodService() {
      * Never in a password field; a field whose text Hex can't read (a terminal's `TYPE_NULL` editor) copies nothing. */
     internal fun copyField() {
         if (engine.secure) return
+        gifEditor?.let { bar ->
+            bar.copyText()?.let { clipboard?.setPrimaryClip(ClipData.newPlainText(null, it)) }
+            return
+        }
         val ic = currentInputConnection ?: return
         val text = ClipboardKeys.copied(ic.getSelectedText(0)) {
             ic.getExtractedText(ExtractedTextRequest(), 0)?.text
@@ -767,6 +821,15 @@ class HexKeyboard : InputMethodService() {
      * email or number field, a terminal's, or one that asks not to be learned from. Nothing read is kept or logged. */
     private fun dictationOptions(): SpeechOptions {
         var options = preferences.options(nextEnglish)
+        // Search has no app draft, signature, or correction history of its own.
+        if (gifEditor != null) {
+            val ranker = if (neural != null && options.acceptsTypingHints && options.clean &&
+                options.cleanupMode == CleanupMode.Rambler && options.style != Style.Verbatim) {
+                neural.prepareSpeech()
+                VoiceRanker(neural::prefersSpelling)
+            } else null
+            return options.copy(learnFixes = false, ramblerRanker = ranker)
+        }
         val voice = BuildConfig.DEBUG && feedback.voiceHints && options.acceptsTypingHints
         val npu = options.npuEnglish && options.acceptsTypingHints
         val rambler = neural != null && options.acceptsTypingHints && options.clean &&
@@ -823,7 +886,7 @@ class HexKeyboard : InputMethodService() {
             return false
         }
         engine.clearForDictation()
-        capture.start(dictationOptions(), field.current)
+        capture.start(dictationOptions(), gifEditor?.session?.ticket ?: field.current)
         nextEnglish = null
         return true
     }
@@ -853,7 +916,7 @@ class HexKeyboard : InputMethodService() {
         }
         if (blocked != null) { voice.status(SpeechPhase.Idle, blocked); return }
         engine.clearForDictation()
-        capture.start(dictationOptions(), field.current)
+        capture.start(dictationOptions(), gifEditor?.session?.ticket ?: field.current)
         nextEnglish = null
     }
     /** The bar's ✓: finish the dictation, or start one again after a blocked or failed start. */
@@ -943,6 +1006,12 @@ class HexKeyboard : InputMethodService() {
     /** A dictation's text, for the field it was spoken in ([spokenIn]): typed there even with the keyboard hidden, or
      * dropped when that field is gone. */
     private fun commitSpeech(text: String, heard: String, options: SpeechOptions, spokenIn: Int) {
+        // A late search recording must never reach a chat or the kept-text offer.
+        if (spokenIn < 0) {
+            if (spokenIn == gifEditor?.session?.ticket) gifEngine?.insertDictation(text, if (options.translate) "en" else options.spoken.code)
+            return
+        }
+        if (gifEditor != null) return
         if (field.takes(spokenIn, currentInputConnection != null, engine.secure)) insertSpoken(text, heard, options)
         else keep(text, heard, options, field.appOf(spokenIn))
         leaveVoiceOnly()
@@ -1017,18 +1086,23 @@ class HexKeyboard : InputMethodService() {
     // Labs › Keyboard › Emoji search: Back while it is open leaves the search and the panel for the letters, typing into
     // the field again, instead of hiding the keyboard. Android 13 and later deliver Back to the keyboard's window as a
     // back callback, held only while the search is open; Android 12 sends the key.
-    private fun leaveEmojiSearch() { view?.closeEmoji(); engine.letters() }
+    private fun leaveSearch() { view?.backFromSearch() }
+    private val searching get() = gifEditor != null || view?.searchingEmoji == true
+    private var backRegistered = false
     private val searchBack: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-        android.window.OnBackInvokedCallback { leaveEmojiSearch() } else null
+        android.window.OnBackInvokedCallback { leaveSearch() } else null
     internal fun emojiSearchOpen(open: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val callback = searchBack as android.window.OnBackInvokedCallback
         val dispatcher = window?.onBackInvokedDispatcher ?: return
-        if (open) dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+        val register = open || gifEditor != null
+        if (register == backRegistered) return
+        backRegistered = register
+        if (register) dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
         else dispatcher.unregisterOnBackInvokedCallback(callback)
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && view?.searchingEmoji == true) { event.startTracking(); return true }
+        if (keyCode == KeyEvent.KEYCODE_BACK && searching) { event.startTracking(); return true }
         // Labs › Keyboard › Hardware keyboard: Ctrl+Space (or the shortcut picked) dictates and, in a field Hex can
         // correct, letters, spaces and marks are typed through its own model; every other key stays the app's. The
         // lab off, no key is looked at.
@@ -1063,11 +1137,21 @@ class HexKeyboard : InputMethodService() {
                 HardwareKeyboard.Action.Pass -> Unit
             }
         }
+        // Keep editing keys (including spaces and shortcuts) away from the app during local search.
+        if (gifEditor != null && !event.isSystem) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> view?.finishGifSearch(true)
+                KeyEvent.KEYCODE_ESCAPE -> leaveSearch()
+                else -> gifEditor?.hardware(event)
+            }
+            taken.add(keyCode)
+            return true
+        }
         return super.onKeyDown(keyCode, event)
     }
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_BACK && view?.searchingEmoji == true) {
-            if (event.isTracking && !event.isCanceled) leaveEmojiSearch()
+        if (keyCode == KeyEvent.KEYCODE_BACK && searching) {
+            if (event.isTracking && !event.isCanceled) leaveSearch()
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_SPACE && shortcutDown) {
@@ -1106,6 +1190,7 @@ class HexKeyboard : InputMethodService() {
         if (level >= TRIM_MEMORY_RUNNING_LOW) { neural?.clear(); SpeechModel.releaseSoon() }
     }
     override fun onDestroy() {
+        view?.finishGifSearch(false, false)
         neural?.close()
         if (BuildConfig.DEBUG) contacts.clear()
         dropKept()

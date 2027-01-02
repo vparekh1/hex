@@ -22,6 +22,14 @@ class DevPlusTenorTest {
         assertTrue(Tenor.page("a".repeat(200)).length < 100)
     }
 
+    @Test fun searchKeepsAccentsAndEmojiInsideOneEncodedPathSegment() {
+        val url = java.net.URI(Tenor.page("Café 🥳 / ?#"))
+        assertEquals("tenor.com", url.host)
+        assertEquals("/search/café-🥳-gifs", url.path)
+        assertNull(url.query)
+        assertNull(url.fragment)
+    }
+
     @Test fun distinctSearchAndFeaturedResults() {
         val expected = listOf(TenorGif("tenor-123", "Happy dance", preview, full))
         for (featured in listOf(true, false)) {

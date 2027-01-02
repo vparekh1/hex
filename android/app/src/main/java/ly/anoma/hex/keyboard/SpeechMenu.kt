@@ -29,7 +29,11 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
     private val body = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private var page = Page.Home
     private val gifs by lazy { GifPage(ime, body, close) }
-    fun gifPage() { if (ime.feedback.gifKeyboard && ime.imageField) show(Page.Gifs) }
+    fun gifPage(direct: Boolean = false, remote: Boolean = ime.feedback.tenorGifs, query: String = "") {
+        if (!ime.canOpenGifs) return
+        this.direct = direct
+        show(Page.Gifs, remote, query)
+    }
     /** Labs › Keyboard › Clipboard history's page; [direct]: opened from the strip's tool, so going back leaves the menu. */
     private val clipboard = ClipboardPage(context, body, paste = { close(); ime.pasteHistory(it) }, redraw = { show(Page.Clipboard) },
         deleteAll = { ime.feedback.clipboardDeleteAll },
@@ -59,7 +63,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
         return s(R.string.keyboard_menu_automatic) + if (choices) " · " + among.joinToString(s(R.string.language_list_separator)) { it.label } else ""
     }
     /** More characters came from a key, so going back leaves the menu. */
-    fun back() { if (page == Page.Home || page == Page.Accents || page == Page.Clipboard && direct) close() else home() }
+    fun back() { if (page == Page.Home || page == Page.Accents || (page == Page.Clipboard || page == Page.Gifs) && direct) close() else home() }
     fun releaseClipboard() {
         if (page == Page.Gifs) gifs.release()
         if (page == Page.Clipboard) {
@@ -76,7 +80,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
         this.direct = direct; clipboard.holding = null; clipboard.clearing = false; clipboard.deletingAll = false; show(Page.Clipboard)
     }
 
-    private fun show(next: Page) {
+    private fun show(next: Page, remote: Boolean = false, query: String = "") {
         // The Clipboard page redraws in place after a hold, Pin or Clear: it keeps its scroll.
         if (page == Page.Gifs) gifs.release()
         val again = next == Page.Clipboard && page == Page.Clipboard
@@ -85,7 +89,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             Page.Home -> {
                 if (ime.clipboardPageAllowed)
                     row(s(R.string.keyboard_menu_clipboard), s(R.string.keyboard_menu_arrow)) { clipboardPage(direct = false) }
-                if (ime.feedback.gifKeyboard && ime.imageField)
+                if (ime.canOpenGifs)
                     row(s(R.string.keyboard_gifs), s(R.string.keyboard_menu_arrow)) { gifPage() }
                 row(s(R.string.keyboard_menu_style), more(s(prefs.style.label))) { show(Page.Style) }
                 row(s(R.string.keyboard_menu_language), more(prefs.language?.label ?: automatic())) { show(Page.Language) }
@@ -153,7 +157,7 @@ internal class SpeechMenu(context: Context, private val ime: HexKeyboard,
             }
             Page.Accents -> Unit
             Page.Clipboard -> clipboard.fill()
-            Page.Gifs -> gifs.open()
+            Page.Gifs -> gifs.open(remote, query)
         }
     }
 

@@ -223,7 +223,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         addView(rows, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, rowHeight + bottomExtra))
         modeKey = caps.cap(context.getString(R.string.keyboard_numbers_label), context.getString(R.string.keyboard_numbers),
-            modifier, 17f, ime.engine::mode)
+            modifier, 17f, { ime.engine.mode() })
         modeKey.textEntry = false
         // ?123 switches pages as it goes down, as Gboard's; a slide onto a key types it and comes back.
         modeKey.setOnTouchListener { v, e ->
@@ -363,7 +363,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             } },
             type = { option -> if (option != null) ime.engine.type(option) else period.performClick() })
         bottomSlides[period] = { ime.engine.type(periodText(current)) }
-        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, ime.engine::enter)
+        enterKey = caps.cap("", context.getString(R.string.keyboard_return), modifier, 17f, { ime.engine.enter() })
         enterKey.sound = AudioManager.FX_KEYPRESS_RETURN
         enterKey.textEntry = false
         typesOnLift(enterKey, preview = { null }, holds = { emptyList() }, type = { enterKey.performClick() })
@@ -527,7 +527,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
                         page.more -> R.string.keyboard_numbers_label
                         else -> R.string.keyboard_page_symbols
                     }),
-                    context.getString(R.string.keyboard_more_symbols), modifier, 15f, ime.engine::moreSymbols).also { key ->
+                    context.getString(R.string.keyboard_more_symbols), modifier, 15f, { ime.engine.moreSymbols() }).also { key ->
                     key.textEntry = false
                     typesOnLift(key, preview = { null }, holds = { emptyList() }, type = { key.performClick() })
                 }
@@ -722,9 +722,9 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             PadAction.Delete -> return newDeleteKey()
             PadAction.Space -> caps.icon(R.drawable.ic_space, context.getString(R.string.keyboard_space), fill, { ime.engine.space() })
                 .also { it.sound = AudioManager.FX_KEYPRESS_SPACEBAR }
-            PadAction.Enter -> (page.enter.label?.let { caps.cap(it, it, fill, 17f, ime.engine::enter) }
+            PadAction.Enter -> (page.enter.label?.let { caps.cap(it, it, fill, 17f, { ime.engine.enter() }) }
                 ?: caps.icon(actionIcon(page.enter.action), actionLabel(page.enter.action) ?: context.getString(R.string.keyboard_return),
-                    fill, ime.engine::enter)).also { it.sound = AudioManager.FX_KEYPRESS_RETURN; actionColors(it, page, fill) }
+                    fill, { ime.engine.enter() })).also { it.sound = AudioManager.FX_KEYPRESS_RETURN; actionColors(it, page, fill) }
             else -> caps.cap(label, padDescription(key, label), fill, when { key.word != 0 -> 17f; label.length > 1 -> 21f; else -> 26f }) { act(key.action) }
         }
         // A phone digit's letters beside it, small and quiet, as Gboard's.
@@ -800,7 +800,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
     }
 
     /** Delete: a lifted press deletes once; held still it repeats, slid left it selects words to delete. */
-    private fun newDeleteKey(): KeyCap = caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), modifier, ime.engine::delete).also { k ->
+    private fun newDeleteKey(): KeyCap = caps.icon(R.drawable.ic_delete, context.getString(R.string.keyboard_delete), modifier, { ime.engine.delete() }).also { k ->
         k.sound = AudioManager.FX_KEYPRESS_DELETE
         var deletePointer = MotionEvent.INVALID_POINTER_ID
         fun lift(typing: Boolean) {
@@ -876,7 +876,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
         val height = upperHeight(current) + reach + extra + grow
         searchGrow = grow; searchStrip = extra
         // Labs › Keyboard › Emoji search: its bar takes the top of the panel, the grid the rest.
-        val gifs = ime.feedback.gifKeyboard && ime.imageField
+        val gifs = ime.canOpenGifs
         val bar = if (ime.feedback.emojiSearch || gifs) px(EmojiSearchBar.HEIGHT) else 0
         val bars = searchBar ?: if (bar > 0) EmojiSearchBar(context, quiet, caps.key) { beginSearch() }.also { searchBar = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, bar)) } else null
         bars?.configure(ime.feedback.emojiSearch, gifs, host::openGifs)

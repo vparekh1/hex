@@ -83,7 +83,7 @@ import ly.anoma.hex.typing.TypingPreferences
 @Composable internal fun GifSettings(typing: TypingPreferences, revision: Int) {
     val app = LocalContext.current.applicationContext
     val enabled = remember(revision) { typing.gifKeyboard }
-    Toggle("GIF keyboard", "Open GIFs from emoji or the Hex menu. Tap to insert or hold to save. Compatible apps only.",
+    Toggle("GIF keyboard", "Tap GIF on the toolbar and search with the full keyboard. Tap a GIF to insert or copy it, or hold to save.",
         enabled, noteLines = Int.MAX_VALUE) { typing.gifKeyboard = it }
     if (!enabled) return
     Rule()

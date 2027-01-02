@@ -159,6 +159,12 @@ internal object GifLibrary {
         File(directory(context), "$id.gif").delete()
     }
 
+    fun copy(context: Context, file: File) = runCatching {
+        val uri = FileProvider.getUriForFile(context, context.packageName + ".clipboard", file)
+        val clipboard = checkNotNull(context.getSystemService(android.content.ClipboardManager::class.java))
+        clipboard.setPrimaryClip(android.content.ClipData.newUri(context.contentResolver, "GIF", uri))
+    }.isSuccess
+
     fun send(context: Context, file: File, editor: EditorInfo?, connection: InputConnection?): Boolean {
         if (connection == null || !accepts(editor)) return false
         return runCatching {

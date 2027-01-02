@@ -28,20 +28,16 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
     private var category = "All"
     private var offset = 0
     private var query = ""
-    private var search = false
     private var catalog = emptyList<Reaction>()
     private val playing = mutableListOf<AnimatedImageDrawable>()
     @Volatile private var generation = 0
 
-    fun open() {
+    fun open(remote: Boolean = ime.feedback.tenorGifs, term: String = "") {
         release()
         val request = generation
         editor = ime.currentInputEditorInfo
-        if (!GifLibrary.accepts(editor)) {
-            body.addView(label("This app doesn’t accept GIFs here."))
-            return
-        }
-        if (ime.feedback.tenorGifs) category = "Tenor"
+        if (remote && ime.feedback.tenorGifs) category = "Tenor"
+        query = term
         body.addView(label("Loading GIFs…"))
         GifLibrary.io.execute {
             val items = runCatching { GifLibrary.all(app) }.getOrDefault(emptyList())
@@ -72,7 +68,6 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         category = "All"
         offset = 0
         query = ""
-        search = false
         catalog = emptyList()
     }
 
@@ -95,10 +90,9 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             }
         }
 
-    private fun show(group: String, term: String = "", editing: Boolean = false) {
+    private fun show(group: String) {
         category = group
-        query = term
-        search = editing
+        query = ""
         results = null
         offset = 0
         render()
@@ -109,43 +103,28 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         if (!allowed()) return
         (body.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         val remote = category == "Tenor"
+        if (!remote || ime.feedback.tenorGifs) {
+            body.addView(label(query.ifEmpty { if (remote) "Search Tenor GIFs" else "Search offline GIFs" }, true) {
+                ime.startGifSearch(remote, query)
+            }.apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(16), 0, dp(16), 0)
+                compoundDrawablePadding = dp(10)
+                setCompoundDrawablesRelativeWithIntrinsicBounds(context.getDrawable(R.drawable.ic_action_search)?.mutate()
+                    ?.apply { setTint(currentTextColor) }, null, null, null)
+            }, LinearLayout.LayoutParams(-1, dp(40)).apply { setMargins(dp(10), dp(3), dp(10), dp(3)) })
+        }
         val tabs = LinearLayout(context)
         body.addView(HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             addView(tabs)
         })
-        if (search) {
-            tabs.addView(label("Cancel") { show(category) })
-            val display = label(query.ifEmpty { if (remote) "Search Tenor" else "Search offline" }, true)
-            tabs.addView(display)
-            fun edit(text: String) {
-                query = text.take(Tenor.MAX_QUERY)
-                display.text = query.ifEmpty { if (remote) "Search Tenor" else "Search offline" }
-            }
-            for (keys in listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")) {
-                val row = LinearLayout(context)
-                for (key in keys) row.addView(label(key.toString()) { edit(query + key) }.apply {
-                    setPadding(0, 0, 0, 0)
-                }, LinearLayout.LayoutParams(0, dp(36), 1f))
-                body.addView(row)
-            }
-            body.addView(LinearLayout(context).apply {
-                gravity = Gravity.CENTER
-                addView(label("Clear") { edit("") })
-                addView(label("Space") { if (query.isNotEmpty() && !query.endsWith(' ')) edit("$query ") })
-                addView(label("⌫") { edit(query.dropLast(1)) })
-                addView(label(if (remote) "Search Tenor" else "Find", true) { show(category, query.trim()) })
-            })
-            return
-        }
-        if (!remote || ime.feedback.tenorGifs) {
-            tabs.addView(label(if (query.isEmpty()) "Search" else "⌕ " + query.take(16), query.isNotEmpty()) {
-                show(if (remote) "Tenor" else "All", query, true)
-            })
-        }
         for (group in listOf("Tenor", "All", "Recent", "Saved", "Mine", "Joy", "Reply", "Love", "Mood")) {
             tabs.addView(label(if (group == "All") "Offline" else group, category == group && query.isEmpty()) { show(group) })
         }
+        if (!GifLibrary.accepts(editor)) body.addView(label("This field doesn’t accept GIFs. Tap a GIF to copy it."))
         if (remote) {
             if (!ime.feedback.tenorGifs) {
                 body.addView(label("Tenor receives your GIF searches and image requests. You can turn this off in Labs."))
@@ -295,6 +274,12 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             if (saved && catalog.none { it.id == item.id }) catalog = catalog + item
             Toast.makeText(context, if (saved) "GIF saved" else "GIF unsaved", Toast.LENGTH_SHORT).show()
             render()
+        } else if (!GifLibrary.accepts(editor)) {
+            if (GifLibrary.copy(app, file)) {
+                GifLibrary.mark(app, item.id, false, item.title)
+                Toast.makeText(context, "GIF copied", Toast.LENGTH_SHORT).show()
+                close()
+            } else Toast.makeText(context, "Couldn’t copy GIF.", Toast.LENGTH_SHORT).show()
         } else if (GifLibrary.send(app, file, editor, ime.currentInputConnection)) {
             GifLibrary.mark(app, item.id, false, item.title)
             ime.engine.pasted()

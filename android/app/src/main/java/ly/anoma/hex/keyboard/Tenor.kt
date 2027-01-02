@@ -17,7 +17,7 @@ internal object Tenor {
     const val MAX_GIF = 6 * 1024 * 1024
     private const val MAX_PREVIEW = 1536 * 1024
     private const val MAX_PAGE = 4 * 1024 * 1024
-    private val words = Regex("[a-z0-9]+")
+    private val words = Regex("""[\p{L}\p{M}\p{N}\p{So}\p{Sk}\u200D]+""")
     private val numeric = Regex("[0-9]{1,20}")
     private val mediaHost = Regex("media[0-9]{0,2}[.]tenor[.]com")
     private val store = Regex("""<script\b[^>]{0,512}\bid\s*=\s*["']store-cache["'][^>]{0,512}>""", RegexOption.IGNORE_CASE)
@@ -26,7 +26,7 @@ internal object Tenor {
         if (query.isBlank()) return "https://tenor.com/"
         val slug = words.findAll(query.take(MAX_QUERY).lowercase()).joinToString("-") { it.value }
         require(slug.isNotEmpty())
-        return "https://tenor.com/search/$slug-gifs"
+        return "https://tenor.com/search/${java.net.URLEncoder.encode(slug, "UTF-8")}-gifs"
     }
 
     fun media(url: String): Boolean {

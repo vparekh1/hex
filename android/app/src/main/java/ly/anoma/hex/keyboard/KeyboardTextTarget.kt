@@ -1,6 +1,7 @@
 package ly.anoma.hex.keyboard
 
 import android.inputmethodservice.InputMethodService
+import android.view.inputmethod.InputConnection
 
 /** Everything the keyboard engine may read from or do to the editor. The IME passes its live
  * InputConnection; a test can pass a fake. Each call reaches the field focused at that moment. */
@@ -27,8 +28,14 @@ internal interface KeyboardTextTarget {
 }
 
 /** The current editor's InputConnection, looked up on every call: it changes with each field. */
-internal class InputConnectionTarget(private val ime: InputMethodService) : KeyboardTextTarget {
-    private val ic get() = ime.currentInputConnection
+internal class InputConnectionTarget(
+    private val connection: () -> InputConnection?,
+    private val action: () -> Boolean,
+    private val key: (Int) -> Unit
+) : KeyboardTextTarget {
+    constructor(ime: InputMethodService) : this({ ime.currentInputConnection },
+        { ime.sendDefaultEditorAction(true) }, ime::sendDownUpKeyEvents)
+    private val ic get() = connection()
     override val connected get() = ic != null
     override fun before(length: Int) = ic?.getTextBeforeCursor(length, 0)?.toString()
     override fun after(length: Int) = ic?.getTextAfterCursor(length, 0)?.toString()
@@ -44,6 +51,6 @@ internal class InputConnectionTarget(private val ime: InputMethodService) : Keyb
     override fun endBatch() { ic?.endBatchEdit() }
     override fun setSelection(start: Int, end: Int) = ic?.setSelection(start, end) ?: false
     override fun performEditorAction(id: Int) = ic?.performEditorAction(id) ?: false
-    override fun defaultEditorAction() = ime.sendDefaultEditorAction(true)
-    override fun sendKey(code: Int) = ime.sendDownUpKeyEvents(code)
+    override fun defaultEditorAction() = action()
+    override fun sendKey(code: Int) = key(code)
 }
