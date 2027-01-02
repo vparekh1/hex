@@ -87,6 +87,9 @@ import ly.anoma.hex.typing.TypingPreferences
         enabled, noteLines = Int.MAX_VALUE) { typing.gifKeyboard = it }
     if (!enabled) return
     Rule()
+    Toggle("Contextual GIF suggestions", "The GIF key shows a reaction as you type in English. Tap to search, or hold for all GIFs. Matching stays on this phone. With Tenor on, tapping sends only a preset search term.",
+        remember(revision) { typing.gifSuggestions }, noteLines = Int.MAX_VALUE) { typing.gifSuggestions = it }
+    Rule()
     Toggle("Tenor GIFs", "Show featured GIFs and search online. Tenor receives GIF searches and image requests. Leave off to browse offline.",
         remember(revision) { typing.tenorGifs }, noteLines = Int.MAX_VALUE) { typing.tenorGifs = it }
     var mine by remember { mutableStateOf<List<Reaction>>(emptyList()) }

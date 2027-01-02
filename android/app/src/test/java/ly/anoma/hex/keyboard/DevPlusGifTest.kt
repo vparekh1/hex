@@ -19,11 +19,26 @@ class DevPlusGifTest {
         assertTrue(lol.matches("Joy LAUGH"))
         assertTrue(lol.matches("lol"))
         assertFalse(lol.matches("laugh sad"))
+        for (reaction in GifReaction.entries) {
+            assertTrue(reaction.name, gifs.any { it.matches(reaction.offline) })
+            assertTrue(Tenor.page(reaction.search).startsWith("https://tenor.com/search/"))
+        }
         for (gif in gifs) {
             val file = File(root, gif.id + ".gif")
             DataInputStream(file.inputStream().buffered()).use { input ->
                 assertTrue(file.name, frames(input) > 1)
             }
+        }
+    }
+
+    @Test fun matchesOnlyCompleteReactionPhrasesOnTheCurrentLine() {
+        assertEquals(GifReaction.Celebration, GifReaction.match("Hey Alex, CONGRATS!!! "))
+        assertEquals(GifReaction.Thanks, GifReaction.match("Thank you so much."))
+        assertEquals(GifReaction.Excited, GifReaction.match("Let’s go!"))
+        assertEquals(GifReaction.Night, GifReaction.match("Hi\nGood night"))
+        for (text in listOf("not so funny", "I don’t love it", "happy\nbirthday", "thanks\n", "thanks for",
+                "myhello", "https://example.org/hello", "user@wow", "#sorry", "congratulation", "we did")) {
+            assertNull(text, GifReaction.match(text))
         }
     }
 

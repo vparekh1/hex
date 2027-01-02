@@ -576,6 +576,9 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         toolsKey.contentDescription = context.getString(if (pinned) R.string.keyboard_tools_hide else R.string.keyboard_tools_show)
         slotRow.visibility = if (show) VISIBLE else GONE
         toolsRow.visibility = if (tools.isNotEmpty()) VISIBLE else GONE
+        val reaction = if (gif && ime.feedback.gifSuggestions) ime.engine.gifReaction else null
+        toolGif.suggest(reaction)
+        gifKey.suggest(reaction)
         toolGif.visibility = if (gif && tools.isNotEmpty()) VISIBLE else GONE
         gifKey.visibility = if (gif && tools.isEmpty()) VISIBLE else GONE
         toolEmoji.visibility = if (StripTool.Emoji in tools) VISIBLE else GONE
@@ -743,17 +746,16 @@ internal class StripView(context: Context, private val ime: HexKeyboard, private
         }
     }
 
-    private fun gifButton() = TextView(context).apply {
-        text = "GIF"
-        useInter(700)
-        gravity = Gravity.CENTER
+    private fun gifButton() = GifButton(context) { reaction ->
+        host.flushRollover()
+        if (reaction == null) host.openGifs()
+        else if (ime.canOpenGifs && ime.engine.confirmsGif(reaction)) {
+            val online = ime.feedback.tenorGifs
+            host.openGifs(online, if (online) reaction.search else reaction.offline)
+        }
+    }.apply {
         setTextColor(ink)
-        setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
-        contentDescription = context.getString(R.string.keyboard_gifs)
-        isFocusable = true
         background = pressable(android.graphics.Color.TRANSPARENT)
-        visibility = GONE
-        setOnClickListener { host.flushRollover(); host.openGifs() }
     }
 
     /** One of the strip's tools: its icon on the strip's line, with the cancel key's round press. */

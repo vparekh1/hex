@@ -254,6 +254,7 @@ class HexKeyboard : InputMethodService() {
         if (key == TypingPreferences.VOICE_BAR_FROM_MENU || key == TypingPreferences.VOICE_BAR_FIRST) {
             collapsed = opensCollapsed(); modeChanged(keepDictation = true)
         }
+        if (key == "gifSuggestions" || key == "tenorGifs") view?.toolsChanged()
         if (key == "gifKeyboard") {
             if (!feedback.gifKeyboard) {
                 view?.reset()

@@ -338,6 +338,7 @@ internal class KeyboardEngine(
 
     @JvmOverloads
     fun startInput(attribute: EditorInfo, keepState: Boolean = false) {
+        gifReaction = null
         neural?.clear()
         forgetBoundary()
         if (keepState) {
@@ -372,7 +373,13 @@ internal class KeyboardEngine(
     fun updateSelection(oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int) {
         tracker.observe()
         selectionSeq++
-        if (newSelStart != selStart || newSelEnd != selEnd) predictionId++
+        if (newSelStart != selStart || newSelEnd != selEnd) {
+            predictionId++
+            if (gifReaction != null) {
+                gifReaction = null
+                surface?.toolsChanged()
+            }
+        }
         selStart = newSelStart; selEnd = newSelEnd
         dictated?.let { if (!undoable(it)) offerUndo(null) }
         if (oldSelStart != newSelStart || oldSelEnd != newSelEnd) {
@@ -696,6 +703,7 @@ internal class KeyboardEngine(
             // With Keyboard › Autocorrect off the near words still come, as plain words space never puts in.
             val pause = correctingField && !w.standIn && canEndWord()
             val token = w.token
+            gifReaction = gifFor(w.before, token)
             val typed = shown(Suggestion(token, Suggestion.Kind.Typed))
             showWord(token, Suggestion.withEmoji(w.strip(autocorrect = false).map(::shown), emojiFor(w)),
                 if (pause) typed else null, early = pause)
@@ -718,13 +726,13 @@ internal class KeyboardEngine(
                         before() == (w.before + token).takeLast(96) && target.after(1) == "" && replace(token, live)) {
                         preview = Correction(token, live)
                         showStrip(listOf(typed, Suggestion(live, Suggestion.Kind.Word)) +
-                            slots.filterNot { it.text == token || it.text == live }.take(1))
+                            slots.filterNot { it.text == token || it.text == live }.take(1), gifFor(w.before, live))
                         return@Runnable
                     }
                 }
                 // A complete ranked strip uses all three slots. SteadyStrip would
                 // otherwise put the literal back and displace the third reading.
-                if (scores != null && slots.size == Suggestion.SLOTS) showStrip(slots)
+                if (scores != null && slots.size == Suggestion.SLOTS) showStrip(slots, gifReaction)
                 else showWord(token, Suggestion.withEmoji(slots, emojiFor(w)), typed)
             }.also { main?.postDelayed(it, CHIP_PAUSE_MS) ?: it.run() }
             return
@@ -736,10 +744,32 @@ internal class KeyboardEngine(
     private fun showWord(token: String, slots: List<Suggestion>, typed: Suggestion?, early: Boolean = false) =
         surface?.shown(steady.arrange(token, slots, typed, early))
     /** Any other strip (next words, a swipe's, nothing): the next word's strip is laid out afresh. */
-    private fun showStrip(slots: List<Suggestion>) {
+    private fun showStrip(slots: List<Suggestion>, reaction: GifReaction? = null) {
+        gifReaction = reaction
         steady.forget()
         surface?.suggestions(slots)
     }
+    // Use the same text already available for predictions. Keep only the reaction,
+    // and never make another synchronous editor call on the typing path.
+    var gifReaction: GifReaction? = null
+        private set
+
+    private fun gifFor(before: String?, token: String = ""): GifReaction? {
+        if (before == null || !feedback.gifSuggestions || !feedback.gifKeyboard || localSearch ||
+            secure || !learnsTyping || !correctingField || emojiQuery != null || swiping ||
+            selStart != selEnd || word?.standIn != false || word?.decoder?.model?.language != "en") return null
+        val info = editor ?: return null
+        if (!FieldTyping.of(info.inputType, info.imeOptions).allowsContext(info.inputType)) return null
+        return GifReaction.match(if (token.isEmpty()) before else before.takeLast(48) + token)
+    }
+
+    /** Recheck the field on tap. A delayed tap must not search for a previous message. */
+    fun confirmsGif(reaction: GifReaction): Boolean =
+        gifReaction == reaction && target.connected && !hasSelection() &&
+            gifFor(before()) == reaction && target.after(1).orEmpty().firstOrNull()?.let {
+                it.isLetterOrDigit() || it in "'’_/@#"
+            } != true
+
     /** The current word's emoji when Labs › Keyboard › Emoji suggestions is on and the word names
      * one. The bundled list is read off the main thread the first time; once it is in memory this
      * word's strip is shown again. */
@@ -782,7 +812,7 @@ internal class KeyboardEngine(
         fun render(words: List<String>) {
             showStrip(if (display) w.predictions(before, capsWanted(), words).map {
                 shown(Suggestion(it, Suggestion.Kind.Next))
-            } else emptyList())
+            } else emptyList(), gifFor(before))
         }
         val next = feedback.neuralNext && before.endsWith(' ') && before.isNotBlank()
         render(if (next && context != null && boundaryKey == before) boundaryWords else emptyList())
@@ -1783,7 +1813,7 @@ internal class KeyboardEngine(
     private fun showSwipeChoices(text: String, alternatives: List<String>) {
         val choices = alternatives.map { Suggestion(it, Suggestion.Kind.Word) }
         showStrip(if (removableWord(text) == null) choices else
-            listOf(Suggestion(text, Suggestion.Kind.Typed)) + choices.take(Suggestion.SLOTS - 1))
+            listOf(Suggestion(text, Suggestion.Kind.Typed)) + choices.take(Suggestion.SLOTS - 1), gifFor(swipeAnchor))
     }
 
     /** The strip tapped right after a swipe: another reading takes the swiped word's place, or a word delete took
@@ -1797,7 +1827,7 @@ internal class KeyboardEngine(
             rememberVoice(text)
             rememberStyle(text, b)
             swiped = Swiped(text, emptyList()); swipeAnchor = advanceBefore(b, 0, text)
-            showStrip(emptyList()); inputDone(); return true
+            showStrip(emptyList(), gifFor(swipeAnchor)); inputDone(); return true
         }
         val s = swiped ?: return false
         if (text == s.word && sameAnchor(swipeAnchor, before())) {

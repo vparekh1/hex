@@ -197,6 +197,68 @@ class TypingLatencyTest {
         return out
     }
 
+    @Test fun gifReactionsUseTheWordsAlreadyReadAndRecheckOnTap() {
+        val plain = Typing()
+        plain.settings.gifKeyboard = true
+        val suggested = Typing()
+        suggested.settings.gifKeyboard = true
+        suggested.settings.gifSuggestions = true
+        val message = "well done and congratulations "
+        assertEquals(reads(plain, message), reads(suggested, message))
+        assertEquals(null, plain.engine.gifReaction)
+        val engine = suggested.engine
+        assertEquals(GifReaction.Celebration, engine.gifReaction)
+        assertTrue(engine.confirmsGif(GifReaction.Celebration))
+        suggested.whole("happy birthday")
+        assertEquals(GifReaction.Birthday, engine.gifReaction)
+        engine.type("!")
+        assertEquals(GifReaction.Birthday, engine.gifReaction)
+        assertTrue(engine.confirmsGif(GifReaction.Birthday))
+        suggested.field.text = "changed by the app"
+        suggested.field.caret = suggested.field.text.length
+        assertTrue(!engine.confirmsGif(GifReaction.Birthday))
+        engine.updateSelection(message.length + 15, message.length + 15, 0, 1)
+        assertEquals(null, engine.gifReaction)
+    }
+
+    @Test fun gifReactionsFollowSwipeChoiceAndRespectPrivateEditors() {
+        val t = Typing()
+        t.settings.gifKeyboard = true
+        t.settings.gifSuggestions = true
+        val engine = t.engine
+        engine.beginSwipe()
+        engine.swipePreview(listOf("thanks"))
+        assertEquals(null, engine.gifReaction)
+        engine.endSwipe(listOf("thanks", "tanks"))
+        assertEquals(GifReaction.Thanks, engine.gifReaction)
+        engine.pickSuggestion("tanks")
+        assertEquals(null, engine.gifReaction)
+        engine.beginSwipe()
+        engine.endSwipe(listOf("wow"))
+        assertEquals(GifReaction.Surprise, engine.gifReaction)
+        engine.delete()
+        assertEquals(null, engine.gifReaction)
+        for ((type, options) in listOf(
+            InputType.TYPE_CLASS_TEXT to EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING,
+            (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) to 0,
+            (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS) to 0,
+            (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI) to 0,
+            (InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) to 0,
+        )) {
+            t.field.caret = 0
+            t.field.text = ""
+            engine.startInput(EditorInfo().apply {
+                inputType = type
+                imeOptions = options
+                initialSelStart = 0
+                initialSelEnd = 0
+            })
+            engine.configureTyping()
+            t.whole("congrats")
+            assertEquals(null, engine.gifReaction)
+        }
+    }
+
     @Test fun typingTheSentenceGivesWhatWasTyped() {
         val typing = Typing()
         typing.whole(sentence)
