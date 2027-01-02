@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.27",
+  "version": "0.2.4-dev-plus.28",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
   "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "b77a707c13e0fe691abdfeeeea28cc0f5d29a9e8",
-  "previous_plus": "70e89686a0f3f8ed0e23a5f5f52f60624890fb0e",
-  "inputs": "f4d7443379ce93552be0c54f157796da6299cd28b52dedd99fab1c6926bd7132",
-  "previous_inputs": "75dfadef7d98e47c324c956c88dcc11567abdac50a210618274244238176e416",
-  "run_id": 53218620663,
-  "nightly_number": 40,
-  "run_number": 27,
-  "artifact_id": 18433304434,
-  "version_code": 32,
+  "plus": "617c159efb786f13e71238e83c1ca1f32a3cd661",
+  "previous_plus": "b77a707c13e0fe691abdfeeeea28cc0f5d29a9e8",
+  "inputs": "fbc697a443dac9683c78c9d0db5d224db55e379c7550ebaf8788bf45d000b678",
+  "previous_inputs": "f4d7443379ce93552be0c54f157796da6299cd28b52dedd99fab1c6926bd7132",
+  "run_id": 53224788954,
+  "nightly_number": 41,
+  "run_number": 28,
+  "artifact_id": 18437220416,
+  "version_code": 33,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53218620663/artifacts/18433304434",
-  "sha256": "f48ed7ee3f0643cd3a5f8e586658b37ff42793a9b530bf46f8ec3bf4aee66f78",
-  "created_at": "2027-01-02T00:08:11Z",
-  "expires_at": "2027-01-16T00:08:08Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53224788954/artifacts/18437220416",
+  "sha256": "41b2939178b6520fc7fcdd5d90aa9655c46a7c12a0601793bbf8be0a00da4372",
+  "created_at": "2027-01-02T01:12:33Z",
+  "expires_at": "2027-01-16T01:12:27Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "b77a707c13e0fe691abdfeeeea28cc0f5d29a9e8",
-      "title": "Compare streamed and whole Rambler cleanup in Labs, allow overlap edits and learn spoken product codes"
+      "commit": "617c159efb786f13e71238e83c1ca1f32a3cd661",
+      "title": "Roll English Rambler cleanup across speech chunks, preserve sentence breaks and benchmark context lengths in Labs"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-32-18433304434/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-33-18437220416/Hex-Dev-Plus.apk"
 }
