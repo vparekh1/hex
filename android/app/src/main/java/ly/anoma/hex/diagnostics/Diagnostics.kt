@@ -99,19 +99,19 @@ internal object Diagnostics {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var jobs = 0L
 
-    data class RamblerRun(val progress: String? = null, val report: String? = null,
-                          val lengths: String? = null, val longTest: Boolean = false)
+    enum class RamblerCheck { Clip, Windows, Lengths }
+    data class RamblerRun(val progress: String? = null, val check: RamblerCheck? = null,
+                          val reports: Map<RamblerCheck, String> = emptyMap())
     val rambler = MutableStateFlow(RamblerRun())
     @Volatile private var stopRambler = false
     val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running || rambler.value.progress != null
 
-    fun runRambler(context: Context, longTest: Boolean = false) {
+    fun runRambler(context: Context, check: RamblerCheck) {
         if (!BuildConfig.DEBUG || busy || keyboard.value == Speed.Waiting) return
         val c = context.applicationContext
         stopRambler = false
         val previous = rambler.value
-        val run = RamblerRun("Preparing the test…", previous.report.takeIf { longTest },
-            previous.lengths.takeUnless { longTest }, longTest)
+        val run = RamblerRun("Preparing the test…", check, previous.reports - check)
         rambler.value = run
         fun progress(step: String) {
             if (!stopRambler) rambler.value = run.copy(progress = step)
@@ -119,7 +119,7 @@ internal object Diagnostics {
         worker.execute {
             val result = try {
                 if (facts.value == null) facts.value = collect(c)
-                if (longTest) S1Worker.compareRambles(c, ::progress) { stopRambler }
+                if (check != RamblerCheck.Clip) S1Worker.compareRambles(c, check == RamblerCheck.Windows, ::progress) { stopRambler }
                 else RamblerTest.run(c, { -(++jobs) }, ::progress) { stopRambler }
             } catch (_: java.util.concurrent.CancellationException) {
                 "Rambler test cancelled."
@@ -129,7 +129,7 @@ internal object Diagnostics {
                 "Rambler test could not load the model libraries."
             }
             val message = if (stopRambler) "Rambler test cancelled." else result
-            rambler.value = if (longTest) previous.copy(lengths = message) else previous.copy(report = message)
+            rambler.value = RamblerRun(reports = previous.reports + (check to message))
         }
     }
 

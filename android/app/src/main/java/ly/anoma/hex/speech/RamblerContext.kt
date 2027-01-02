@@ -24,10 +24,18 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         recent.clear()
     }
 
-    fun boundary(raw: String): Boundary {
-        val join = unfinished && connector.containsMatchIn(raw.trimStart()) &&
-            !newSentence.containsMatchIn(raw.trimStart())
-        return Boundary(previous, join)
+    fun boundary(raw: String, wordBudget: Int = windowWords): Boundary {
+        val join = unfinished && connects(raw)
+        // Spend the budget on new speech first. Trim old context at a word
+        // boundary, never partway through a surrogate pair or a word.
+        val available = (wordBudget - token.findAll(raw).count()).coerceAtLeast(0)
+        val starts = token.findAll(previous).map { it.range.first }.toList()
+        val suffix = when {
+            available == 0 -> ""
+            starts.size <= available -> previous
+            else -> previous.substring(starts[starts.size - available])
+        }
+        return Boundary(suffix, join, previous.isNotEmpty() && !unfinished)
     }
 
     /** Called after manual vocabulary and replacements. Only reconsider one
@@ -73,11 +81,13 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
     /** Merge into this recording's private buffer before the single editor insertion. */
     fun append(output: StringBuilder, raw: String, formatted: String, boundary: Boundary) {
         boundary.appendTo(output, formatted)
-        val tail = output.takeLast(160).toString().trimEnd()
-        val sentence = tail.substringAfterLast('\n').substringAfterLast(". ").substringAfterLast("? ").substringAfterLast("! ")
-        previous = if (sentence.length <= 112) sentence else sentence.takeLast(112).substringAfter(' ', "")
+        previous = rollingTail(output)
         unfinished = previous.isNotBlank() && raw.trimEnd().lastOrNull() !in endings &&
             previous.last() !in "!?…:\"" && '\n' !in formatted
+        remember(raw)
+    }
+
+    fun remember(raw: String) {
         for (match in word.findAll(raw)) {
             if (!technical(match.value)) continue
             recent.remove(match.value)
@@ -86,7 +96,8 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         }
     }
 
-    class Boundary(private val prior: String, val join: Boolean) {
+    class Boundary(private val prior: String, val join: Boolean, private val ended: Boolean) {
+        private var confirmedPeriod = false
         val prefix = if (join) prior.removeSuffix(".") else prior
         var revised = false
             private set
@@ -107,10 +118,17 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
          * word counts can change (e.g. "twenty two" becomes "22"). */
         fun extract(tagged: String, result: String): String? {
             revised = false
+            confirmedPeriod = false
             if (prefix.isBlank()) return result
             val head = input(tagged).dropLast(tagged.length)
-            if (result.startsWith(head)) return TranscriptGuard.checked(tagged, result.drop(head.length), true)
-            if (result.isBlank() || result == head.trimEnd()) return null
+            if (result.startsWith(head)) {
+                val tail = TranscriptGuard.checked(tagged, result.drop(head.length), true) ?: return null
+                // endWithPeriod=false may have hidden a period at the old
+                // end of the message. It is now internal and S1 kept it.
+                confirmedPeriod = head == "$prior. "
+                return tail
+            }
+            if (result.isBlank() || DictationText.phraseKey(result) == DictationText.phraseKey(prior)) return null
             revised = true
             firstWord = result.substringBefore(' ')
             return result
@@ -123,13 +141,14 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
                 check(output.endsWith(prior))
                 output.setLength(output.length - prior.length)
                 // Polished capitalizes isolated fragments, even when the
-                // 112-character window starts in the middle of a sentence.
+                // rolling window starts in the middle of a sentence.
                 val restoreLowercase = prior.first().isLowerCase() && firstWord.firstOrNull()?.isLowerCase() == true &&
                     formatted.substringBefore(' ') == firstWord.replaceFirstChar { it.uppercaseChar() }
                 output.append(if (restoreLowercase) formatted.replaceFirstChar { it.lowercaseChar() } else formatted)
             } else {
                 if (output.isNotEmpty()) {
                     if (join && output.last() == '.') output.setLength(output.length - 1)
+                    if (!join && (ended || confirmedPeriod) && output.last().isLetterOrDigit()) output.append('.')
                     output.append(' ')
                 }
                 output.append(start(formatted))
@@ -138,6 +157,29 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
     }
 
     companion object {
+        const val maxContext = 512
+        const val windowWords = 105 // 45 s at 140 words/min
+        const val shortWindowWords = 70 // 30 s when recognition used much of the Stop budget
+        private val token = Regex("""\S+""")
+        private val sentenceBreak = Regex("""[.!?…][”"’)]*\s+(?=\S)""")
+
+        // A paragraph boundary also fences off lists and earlier formatted lines.
+        fun rollingTail(output: CharSequence): String {
+            val start = (output.length - maxContext).coerceAtLeast(0)
+            var tail = output.substring(start).trimEnd()
+            if (start > 0 && !output[start - 1].isWhitespace()) {
+                val space = tail.indexOfFirst(Char::isWhitespace)
+                if (space < 0) return ""
+                tail = tail.substring(space + 1)
+            }
+            tail = tail.substringAfterLast('\n').trimStart()
+            val cuts = sentenceBreak.findAll(tail).map { it.range.last + 1 }.toList()
+            return if (cuts.size < 3) tail else tail.substring(cuts[cuts.size - 3])
+        }
+
+        fun connects(raw: String) = connector.containsMatchIn(raw.trimStart()) &&
+            !newSentence.containsMatchIn(raw.trimStart())
+
         private val word = Regex("""(?<![\p{L}\p{N}_@/.'’-])[A-Za-z]{1,32}(?![\p{L}\p{N}_@/'’-]|\.[A-Za-z])""")
         private val connector = Regex("""^(?:[Ff]or|[Tt]o|[Oo]f|[Ww]ith|[Ff]rom|[Aa]nd|[Oo]r|[Bb]ut|[Bb]ecause|[Tt]hat|[Ww]hich|[Tt]han|[Ii]n|[Oo]n|[Aa]t)\b""")
         private val newSentence = Regex("""^(?:for (?:example|instance)|in (?:fact|summary)|on the other hand)\b""", RegexOption.IGNORE_CASE)
@@ -166,4 +208,4 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
 /** A common wall-clock limit measured from the checkmark, including prior queued
  * sections and ASR. Never cancel transcription to hit a cleanup deadline. */
 internal fun cleanupExpired(stop: Long, now: Long, earlier: Boolean): Boolean =
-    stop != 0L && now - stop >= if (earlier) 320_000_000L else 840_000_000L
+    stop != 0L && now - stop >= if (earlier) 240_000_000L else 750_000_000L

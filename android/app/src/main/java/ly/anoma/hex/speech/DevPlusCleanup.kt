@@ -94,6 +94,7 @@ internal object DevPlusCleanup {
             val mode = options.cleanupMode
             val selected = S1Worker.current(app)
             val input = boundary?.input(tagged) ?: tagged
+            stats?.lastWindow = input.count { it.isWhitespace() } + 1
             if (stats != null && !boundary?.prefix.isNullOrBlank() && !expired()) stats.overlaps++
             val result = timed(mode.name, stats) {
                 S1Worker.refine(app, input, mode) { cancelled() || expired() }?.let { output ->

@@ -37,15 +37,15 @@ class DevPlusRamblerLengthsTest {
         var calls = 0
         val result = RamblerLengths.compare({ false }, {}, { clock }) { bytes, prepare ->
             clock += if (prepare) 10 else 200
-            if (!prepare && ++calls > 40) {
-                val minutes = listOf(2, 3, 5)[calls - 41]
+            if (!prepare && ++calls > 20) {
+                val minutes = listOf(2, 3, 5)[calls - 21]
                 assertEquals(RamblerLengths.transcript(minutes), input(bytes))
                 clock += minutes * 200
             }
             S1Rewrite.Attempt(if (prepare) "1" else input(bytes))
         }
-        assertEquals(43, calls)
-        assertEquals(listOf(16, 24, 40), result.streaming.map { it.parts })
+        assertEquals(23, calls)
+        assertEquals(listOf(8, 12, 20), result.streaming.map { it.parts })
         assertTrue(result.streaming.all { it.waitMs == 200L && it.workMs == it.parts * 210L })
         assertEquals(listOf(600L, 800L, 1200L), result.whole.map { it.waitMs })
         assertTrue((result.streaming + result.whole).all { it.passed })
@@ -59,7 +59,10 @@ class DevPlusRamblerLengthsTest {
         val result = RamblerLengths.compare({ false }, {}, { clock }) { bytes, prepare ->
             val text = input(bytes)
             when {
-                prepare -> S1Rewrite.Attempt("1")
+                prepare -> {
+                    clock += 5000
+                    S1Rewrite.Attempt("1")
+                }
                 text == RamblerLengths.transcript(2) -> S1Rewrite.Attempt("Bad rewrite")
                 text == RamblerLengths.transcript(3) -> S1Rewrite.Attempt()
                 text == RamblerLengths.transcript(5) -> {
@@ -67,12 +70,12 @@ class DevPlusRamblerLengthsTest {
                     S1Rewrite.Attempt(issue = "CPU timed out after 12 s.")
                 }
                 else -> {
-                    clock += 8000
-                    if (clock == 8000L) S1Rewrite.Attempt() else S1Rewrite.Attempt(text)
+                    clock += 11000
+                    if (clock == 16000L) S1Rewrite.Attempt() else S1Rewrite.Attempt(text)
                 }
             }
         }
-        assertEquals(15_714L, result.streaming.first().waitMs)
+        assertEquals(18_000L, result.streaming.first().waitMs)
         assertTrue(result.streaming.all { it.failures == 1 && !it.passed })
         assertEquals(listOf("rewrite rejected", "no complete model output", "timed out"), result.whole.map { it.issues.keys.single() })
         assertTrue(result.report("CPU").contains("Largest whole input passing checks · none"))
@@ -84,7 +87,7 @@ class DevPlusRamblerLengthsTest {
             val text = input(bytes)
             S1Rewrite.Attempt(when {
                 prepare -> "1"
-                ++calls == 4 -> text.replace("ready please. put", "ready, please put")
+                ++calls == 2 -> text.replace("yesterday but. I", "yesterday, but I")
                 calls == 6 -> text.replaceFirstChar { if (it.isLowerCase()) it.uppercaseChar() else it.lowercaseChar() }
                 calls == 19 -> null
                 else -> text
@@ -95,6 +98,33 @@ class DevPlusRamblerLengthsTest {
         assertEquals(1, result.streaming.last().failures)
         assertTrue(result.report("CPU").contains("2 edits to earlier text"))
         assertTrue(result.report("CPU").contains("1 no complete model output"))
+    }
+
+    @Test fun windowReportTimesAllFiveSizesAndRejectsFastDetailLoss() {
+        var clock = 0L
+        val counts = mutableListOf<Int>()
+        val report = RamblerLengths.windows("NPU", { false }, {}, { clock }) { bytes, prepare ->
+            if (prepare) {
+                clock += 100
+                S1Rewrite.Attempt("1")
+            } else {
+                val text = input(bytes)
+                val n = text.split(' ').size
+                counts.add(n)
+                clock += n * 4
+                S1Rewrite.Attempt(if (n == 105) text.replace("Anika", "Anna") else text)
+            }
+        }
+        assertEquals(listOf(35, 70, 105, 140, 210).flatMap { List(3) { _ -> it } }, counts)
+        assertTrue(report, "Median 140 ms" in report && "detail missed" in report)
+        assertTrue(report, "Longest passing all three under 450 ms · 30 s" in report)
+    }
+
+    @Test fun windowsDoNotCreditIncompleteRuns() {
+        val report = RamblerLengths.windows("CPU", { false }, {}, { 0L }) { _, prepare ->
+            if (prepare) S1Rewrite.Attempt("1") else S1Rewrite.Attempt(issue = "CPU timed out")
+        }
+        assertTrue("timed out" in report && "Median" !in report && "450 ms · none" in report)
     }
 
     @Test(expected = CancellationException::class)

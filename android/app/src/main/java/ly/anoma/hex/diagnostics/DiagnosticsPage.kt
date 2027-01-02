@@ -71,32 +71,32 @@ internal fun DiagnosticsPage() {
     if (BuildConfig.DEBUG) Group("English Rambler") {
         val waiting = keyboard == Diagnostics.Speed.Waiting
         val queued = "Finish the queued keyboard speed test first."
-        val quick = running && !rambler.longTest
-        val long = running && rambler.longTest
-        Entry("Test Rambler", when {
-            quick -> rambler.progress
-            waiting -> queued
-            else -> "Check context, capitalization, 38M choices and hints. Compare streaming with a full cleanup using fixed text and the 11-second clip. No microphone."
-        }, value = if (quick) "Cancel" else "Run", action = when {
-            quick -> Diagnostics::cancelRambler
-            busy || waiting -> null
-            else -> ({ Diagnostics.runRambler(context) })
-        }, noteLines = Int.MAX_VALUE)
-        Rule()
-        Entry("Compare long rambles", when {
-            long -> rambler.progress
-            waiting -> queued
-            else -> "Compare streaming and whole transcript cleanup for 2, 3 and 5 minutes at 140 words/min. Checks key details and repetitions. Fixed text, no microphone."
-        }, value = if (long) "Cancel" else "Compare", action = when {
-            long -> Diagnostics::cancelRambler
-            busy || waiting -> null
-            else -> ({ Diagnostics.runRambler(context, longTest = true) })
-        }, titleLines = 3, noteLines = Int.MAX_VALUE)
-        rambler.lengths?.let { result ->
-            Rule()
-            Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
+        for (check in Diagnostics.RamblerCheck.entries) {
+            if (check != Diagnostics.RamblerCheck.Clip) Rule()
+            val active = running && rambler.check == check
+            val (title, detail) = when (check) {
+                Diagnostics.RamblerCheck.Clip -> "Test Rambler" to
+                    "Check wording, hints and punctuation at a split. Includes the 11-second clip. No microphone."
+                Diagnostics.RamblerCheck.Windows -> "Compare context lengths" to
+                    "Measure S1-mini on 15, 30, 45, 60 and 90 seconds of fixed English text. Three runs each."
+                Diagnostics.RamblerCheck.Lengths -> "Compare long rambles" to
+                    "Compare rolling and whole transcript cleanup for 2, 3 and 5 minutes. Fixed text, no microphone."
+            }
+            Entry(title, when {
+                active -> rambler.progress
+                waiting -> queued
+                else -> detail
+            }, value = when {
+                active -> "Cancel"
+                check == Diagnostics.RamblerCheck.Clip -> "Run"
+                else -> "Compare"
+            }, action = when {
+                active -> Diagnostics::cancelRambler
+                busy || waiting -> null
+                else -> ({ Diagnostics.runRambler(context, check) })
+            }, titleLines = 3, noteLines = Int.MAX_VALUE)
         }
-        rambler.report?.let { result ->
+        for (result in rambler.reports.values.reversed()) {
             Rule()
             Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
         }
@@ -119,12 +119,12 @@ internal fun DiagnosticsPage() {
         Entry(stringResource(R.string.diagnostics_pulse), stringResource(R.string.diagnostics_pulse_detail), "", { Diagnostics.strongPulse(context) })
     }
     if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null &&
-        rambler.report == null && rambler.lengths == null) {
+        rambler.reports.isEmpty()) {
         Label(stringResource(R.string.diagnostics_none), muted = true, size = 14, lines = Int.MAX_VALUE)
         return
     }
     val base = report(facts, app, keyboard, taps, last)
-    val text = listOfNotNull(base, rambler.report, rambler.lengths).joinToString("\n")
+    val text = (listOf(base) + rambler.reports.values).joinToString("\n")
     var copied by remember(text) { mutableStateOf(false) }
     Card {
         SelectionContainer {

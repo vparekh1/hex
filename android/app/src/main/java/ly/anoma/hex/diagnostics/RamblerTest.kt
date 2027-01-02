@@ -119,17 +119,20 @@ internal object RamblerTest {
                 if (engine != null) engines.add(engine)
                 val text = heard.text?.takeIf { it.isNotBlank() } ?: error("Missing clip transcript")
                 raw.add(text)
-                session.append(app, options, out, text, engine, tie, more, { stop }, cancelled, {})
+                session.append(app, options, out, text, engine, tie, more, { stop }, cancelled, {}, samples.size / 16)
                 if (now() < stop) beforeStop++
                 if (more && now() < stop) DevPlusCleanup.prepare(app, options)
             }
+            session.flush(app, options, out, engines.lastOrNull(), false, { stop }, cancelled, {})
             val wait = ms(now() - stop).coerceAtLeast(0)
             checkActive(cancelled)
             report.appendLine("\nBundled 11 s clip · ${engines.joinToString { if (it == RanOn.Npu) "Parakeet NPU" else if (it == RanOn.Faster) "Faster English CPU" else "Standard ($it)" }}")
-            report.appendLine("$beforeStop of ${raw.size} sections finished before Stop. Speech recognition ${ms(recognition)} ms total.")
-            report.appendLine("Stop to text ready $wait ms · ${if (wait < 1000) "under 1 s" else "1 s or more"}")
+            report.appendLine("$beforeStop of ${raw.size} chunks decoded before Stop. Speech recognition ${ms(recognition)} ms total.")
+            report.appendLine("Stop to text ready $wait ms · ${if (wait < 800) "under 800 ms" else "800 ms or more"}")
             report.appendLine("  ${session.stats.summary()}")
             report.appendLine("Streamed result · $out")
+            val punctuation = Regex("""for you[.!?]\s+Ask""", RegexOption.IGNORE_CASE).containsMatchIn(out)
+            report.appendLine("Sentence break before “Ask” · ${if (punctuation) "pass" else "check"}")
             // Time a fresh, unrestricted cleanup of precisely the same ASR text.
             // This comparison is never run on the user's own recording.
             progress("Comparing a single cleanup of the full clip…")

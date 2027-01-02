@@ -36,13 +36,13 @@ class DevPlusRamblerContextTest {
             val out = StringBuilder("Previous sentence.")
             ctx.append(out, prefix, prefix + period, ctx.boundary(prefix))
             val b = ctx.boundary(raw)
-            val fixed = "When the new version is ready, please $raw"
+            val fixed = "Previous sentence. When the new version is ready, please $raw"
             val answer = TranscriptGuard.checked(b.input(raw), fixed, true)!!
             val tail = b.extract(raw, answer)!!
             assertEquals(fixed, tail)
             assertTrue(b.revised)
             ctx.append(out, raw, SpokenText.style(tail, Style.Polished), b)
-            assertEquals("Previous sentence. $fixed", out.toString())
+            assertEquals(fixed, out.toString())
         }
     }
 
@@ -54,12 +54,12 @@ class DevPlusRamblerContextTest {
         ctx.append(out, prior, prior, ctx.boundary(prior))
         val tagged = "Send them tomorrow?"
         val b = ctx.boundary(tagged)
-        val rewrite = "Please ask Mya for 22 copies and send them tomorrow."
+        val rewrite = "Keep this. Please ask Mya for 22 copies and send them tomorrow."
         val approved = TranscriptGuard.checked(b.input(tagged), rewrite, true)!!
         val span = b.extract(tagged, approved)!!
         assertTrue(b.revised)
         ctx.append(out, tagged, span, b)
-        assertEquals("Keep this. $rewrite", out.toString())
+        assertEquals(rewrite, out.toString())
     }
 
     @Test fun overlapInTheMiddleOfASentenceStaysLowercaseAfterStyling() {
@@ -144,18 +144,76 @@ class DevPlusRamblerContextTest {
         assertTrue(NpuHints.forSection(options.copy(spoken = DictationLanguage.French)).isEmpty())
         val long = "the word ".repeat(100)
         ctx.append(out, long, long, ctx.boundary(long))
-        assertTrue(ctx.boundary("Next").prefix.length <= 112)
+        assertTrue(ctx.boundary("Next").prefix.length <= RamblerContext.maxContext)
         ctx.reset()
         assertTrue(ctx.terms.isEmpty())
         assertEquals("", ctx.boundary("Next").prefix)
     }
 
+    @Test fun keepTheInternalPeriodWhenOnlyTheFinalPeriodIsOff() {
+        val ctx = context()
+        val out = StringBuilder()
+        val first = "Ask not what your country can do for you"
+        val next = "Ask what you can do for your country"
+        ctx.append(out, first, first, ctx.boundary(first))
+        val b = ctx.boundary(next)
+        val tail = b.extract(next, "$first. $next.")!!
+        ctx.append(out, next, SpokenText.style(tail, Style.Polished, endsWithPeriod = false), b)
+        assertEquals("$first. $next", out.toString())
+    }
+
+    @Test fun keepOnlyThreeSentencesAndSpendTheBudgetOnNewWordsFirst() {
+        val ctx = context()
+        val out = StringBuilder()
+        val first = "Frozen. Second sentence. Third sentence. Fourth sentence."
+        ctx.append(out, first, first, ctx.boundary(first))
+        assertEquals("Second sentence. Third sentence. Fourth sentence.", ctx.boundary("Next").prefix)
+        assertEquals("Fourth sentence.", ctx.boundary("one two three", 5).prefix)
+        assertEquals("", ctx.boundary("one two three", 3).prefix)
+        assertEquals("New line.", RamblerContext.rollingTail("Old line.\nNew line."))
+        val long = "large ".repeat(250) + "enough"
+        assertTrue(RamblerContext.rollingTail(long).length in 400..512)
+        assertTrue(RamblerContext.rollingTail(long).startsWith("large "))
+    }
+
+    @Test fun batchShortAudioWithoutDroppingStopsOrBreakingContinuations() {
+        val batch = RamblerBatch()
+        val first = "Ask not what your country can do for you"
+        val next = "Ask what you can do for your country"
+        assertFalse(batch.add(first, first, context().boundary(first), 8000, true))
+        assertTrue(batch.add(next, next, RamblerContext.Boundary(first, false, false), 8000, true))
+        assertEquals("$first. $next", batch.text.toString())
+        batch.drain { _, _ -> }
+        assertFalse(batch.add(opening, opening, context().boundary(opening), 7000, true))
+        assertTrue(batch.add("For gifts", "For GIFs", RamblerContext.Boundary(opening, true, false), 2000, false))
+        assertEquals(target, batch.text.toString())
+    }
+
+    @Test fun stopDuringSilenceDrainsThePartialBatchExactlyOnce() {
+        val batch = RamblerBatch()
+        assertFalse(batch.add("Keep this.", "Keep this.", context().boundary("Keep this."), 7200, true))
+        val seen = mutableListOf<String>()
+        repeat(2) { batch.drain { text, _ -> seen.add(text) } }
+        assertEquals(listOf("Keep this."), seen)
+    }
+
+    @Test fun failedCleanupLeavesTheOriginalWordsAvailableForRecovery() {
+        val batch = RamblerBatch()
+        batch.add("Keep this.", "Keep this.", context().boundary("Keep this."), 7200, true)
+        val failure = runCatching { batch.drain { _, _ -> error("model unavailable") } }
+        assertTrue(failure.isFailure)
+        val out = StringBuilder()
+        batch.drain { text, _ -> out.append(text) }
+        assertEquals("Keep this.", out.toString())
+        assertTrue(batch.text.isEmpty())
+    }
+
     @Test fun stopUsesOneDeadlineAcrossTheQueue() {
         val second = 1_000_000_000L
         assertFalse(cleanupExpired(0, 100 * second, true))
-        assertTrue(cleanupExpired(second, second + 320_000_000L, true))
+        assertTrue(cleanupExpired(second, second + 240_000_000L, true))
         assertFalse(cleanupExpired(second, second + 500_000_000L, false))
-        assertTrue(cleanupExpired(second, second + 840_000_000L, false))
+        assertTrue(cleanupExpired(second, second + 750_000_000L, false))
     }
 
     @Test fun phoneReportsFastInsertionSeparatelyFromModelCoverage() {

@@ -357,7 +357,7 @@ internal class MicCapture(
             val appended = if (rambler != null) {
                 rambler.append(context, options, ticket.sections, raw, ticket.spent?.ran, closeCall, more,
                     stop = { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
-                    cancelled = { ticket.cancelled }, note = { ticket.cleanupNote = it })
+                    cancelled = { ticket.cancelled }, note = { ticket.cleanupNote = it }, audioMs = pcm.size / 16)
             } else {
                 val formatted = if (place == DictationPlace.Keyboard) {
                     SpokenText.format(raw, options) { spoken ->
@@ -380,11 +380,11 @@ internal class MicCapture(
             if (ticket.sectionNote == null) ticket.sectionNote = heard.note
             if (more && !ticket.finish && place == DictationPlace.Keyboard) DevPlusCleanup.prepare(context, options)
         } catch (_: UnsatisfiedLinkError) {
-            ticket.rambler?.reset()
+            if (!ticket.cancelled) ticket.rambler?.recover(ticket.sections)
             ticket.missing = true
             ticket.sectionNote = "Speech model unavailable"
         } catch (_: Exception) {
-            ticket.rambler?.reset()
+            if (!ticket.cancelled) ticket.rambler?.recover(ticket.sections)
             ticket.missing = true
             ticket.sectionNote = "Couldn’t transcribe. Try again."
         } finally {
@@ -399,6 +399,9 @@ internal class MicCapture(
         publish(current())
         transcriber.execute {
             if (tail != null) decodeSection(ticket, tail, false)
+            ticket.rambler?.flush(context, ticket.written ?: ticket.options, ticket.sections, ticket.spent?.ran,
+                false, { ticket.tickAt.takeIf { it != 0L } ?: ticket.stoppedAt },
+                { ticket.cancelled }, { ticket.cleanupNote = it })
             if (ticket.cancelled) return@execute
             when {
                 ticket.missing && ticket.sections.isEmpty() -> complete(ticket, ticket.sectionNote, failed = true)

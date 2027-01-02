@@ -347,7 +347,7 @@ internal object S1Worker {
 
     // Called on the diagnostics executor. Keep the same backend throughout.
     // An experimental long prompt timing out must never switch live cleanup to CPU.
-    fun compareRambles(app: Context, progress: (String) -> Unit, cancelled: () -> Boolean): String {
+    fun compareRambles(app: Context, windows: Boolean, progress: (String) -> Unit, cancelled: () -> Boolean): String {
         val session = liveSession
         val selected = current(app)
         if (!S1Model.installed(app)) return "Download S1-mini in Dictation before comparing rambles."
@@ -358,7 +358,9 @@ internal object S1Worker {
         val warm = pass(TranscriptGuard.prompt("Please check the date."), false)
         if (stopped()) throw CancellationException()
         if (warm.text.isNullOrBlank()) return warm.issue ?: "S1-mini could not finish the warm-up."
-        return RamblerLengths.compare(::stopped, progress, { System.nanoTime() / 1_000_000 }, ::pass)
+        fun clock() = System.nanoTime() / 1_000_000
+        if (windows) return RamblerLengths.windows(selected.engine.label, ::stopped, progress, ::clock, ::pass)
+        return RamblerLengths.compare(::stopped, progress, ::clock, ::pass)
             .report(selected.engine.label)
     }
 

@@ -14,16 +14,28 @@ internal object SpokenText {
 
     fun format(raw: String, options: SpeechOptions, tagger: ((String) -> String?)?): String {
         val language = if (options.translate) "en" else options.spoken.code
-        // A translated dictation is the model's English: none of this phone's Word replacements or learned fixes touch it.
-        val fixes = if (options.translate) emptyList() else WordReplacements.without(options.fixes, options.replacements)
-        val fixed = if (options.translate) raw else DictationFixes.apply(fixes, WordReplacements.apply(options.replacements, raw))
-        val spelled = VocabularySpelling.apply(options.vocabulary, fixed)
+        val spelled = spelling(raw, options)
         if (options.style == Style.Verbatim || raw.isBlank()) return finished(style(spelled, options.style, language), options, language)
         val spoken = SpokenCleanup.counts(SpokenCleanup.symbols(spelled.trim(), language), language)
         val cleaned = if (!options.clean) spoken else {
             val tagged = if (!options.translate && language == "en") tagger?.invoke(spoken) else null
             tagged?.takeIf { it.isNotBlank() } ?: SpokenCleanup.clean(spoken, language)
         }
+        return afterCleanup(spoken, cleaned, options, language)
+    }
+
+    private fun spelling(raw: String, options: SpeechOptions): String {
+        val fixes = if (options.translate) emptyList() else WordReplacements.without(options.fixes, options.replacements)
+        val fixed = if (options.translate) raw else DictationFixes.apply(fixes, WordReplacements.apply(options.replacements, raw))
+        return VocabularySpelling.apply(options.vocabulary, fixed)
+    }
+
+    fun prepareEnglish(raw: String, options: SpeechOptions): String =
+        SpokenCleanup.counts(SpokenCleanup.symbols(spelling(raw, options).trim(), "en"), "en")
+
+    fun afterCleanup(spoken: String, cleaned: String, options: SpeechOptions, language: String): String {
+        val fixes = if (options.translate || cleaned == spoken) emptyList()
+            else WordReplacements.without(options.fixes, options.replacements)
         // S1 can expand a code even when the recognizer got it right. Only
         // reapply confirmed code joins here, never cascade ordinary fixes.
         val restored = if (cleaned == spoken || fixes.isEmpty()) cleaned else

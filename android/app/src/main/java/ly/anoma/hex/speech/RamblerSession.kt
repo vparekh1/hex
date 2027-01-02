@@ -4,6 +4,9 @@ import android.content.Context
 
 /** Only timings and counters cross into the real dictation report. */
 internal class RamblerStats {
+    var audioParts = 0
+    var peakContext = 0
+    var lastWindow = 0
     var sections = 0
     var accepted = 0
     var overlaps = 0
@@ -20,7 +23,45 @@ internal class RamblerStats {
     fun summary() = "Rambler used S1-mini for $accepted of $sections sections, fallbacks ${sections - accepted}\n" +
         "  Smart ${smartMs} ms, S1-mini ${rewriteMs} ms, 38M ${rankingMs} ms total\n" +
         "  38M changes $changes, comparisons $comparisons, skipped $skipped, $hints technical hints offered\n" +
-        "  Prior context in $overlaps sections, $joins continuation joins, $overlapEdits edits to earlier text"
+        "  Prior context in $overlaps sections, $joins continuation joins, $overlapEdits edits to earlier text\n" +
+        "  $audioParts speech chunks, up to $peakContext prior characters, last cleanup input $lastWindow words"
+}
+
+/** Parakeet requires short audio. Batch the recognized text, never the
+ * audio, so recording and hints can advance independently of S1. */
+internal class RamblerBatch {
+    val text = StringBuilder()
+    private var duration = 0
+    private var parts = 0
+    var lastRaw = ""
+        private set
+
+    fun add(raw: String, resolved: String, boundary: RamblerContext.Boundary, ms: Int, more: Boolean): Boolean {
+        if (text.isNotEmpty()) {
+            if (boundary.join && text.last() == '.') text.setLength(text.length - 1)
+            if (!boundary.join && text.last().isLetterOrDigit() &&
+                (lastRaw.trimEnd().lastOrNull() == '.' || resolved.firstOrNull()?.isUpperCase() == true &&
+                    !RamblerContext.technical(resolved.substringBefore(' ')))) text.append('.')
+            text.append(' ')
+            text.append(boundary.start(resolved))
+        } else text.append(resolved)
+        lastRaw = raw
+        duration += ms
+        parts++
+        // Two continuous 7–9 s decodes or up to three short pauses.
+        return !more || ms == 0 || duration >= 14_000 || parts >= 3
+    }
+
+    // Clear only after the consumer finishes. A failed cleanup can still
+    // recover the draft, and a second Stop barrier can't append it twice.
+    fun drain(consume: (String, String) -> Unit) {
+        if (text.isEmpty()) return
+        consume(text.toString(), lastRaw)
+        text.clear()
+        duration = 0
+        parts = 0
+        lastRaw = ""
+    }
 }
 
 /** One session per recording or fixed Labs replay. Same recognition hints,
@@ -36,7 +77,14 @@ internal class RamblerSession(ranker: VoiceRanker) {
         selected
     }
 
-    fun reset() = history.reset()
+    private val pending = RamblerBatch()
+
+    // A decoder failure on the next chunk must not erase good speech
+    // already waiting in this batch. Never use this for cancellation.
+    fun recover(out: StringBuilder) {
+        pending.drain { text, _ -> history.boundary(text).appendTo(out, text) }
+        history.reset()
+    }
 
     fun recognition(options: SpeechOptions, closeCall: (String) -> Unit): SpeechOptions {
         val hints = history.terms
@@ -46,22 +94,62 @@ internal class RamblerSession(ranker: VoiceRanker) {
 
     fun append(context: Context, options: SpeechOptions, out: StringBuilder, raw: String,
                ran: RanOn?, closeCall: String?, more: Boolean, stop: () -> Long,
-               cancelled: () -> Boolean, note: (String) -> Unit): Boolean {
-        val boundary = history.boundary(raw)
-        fun expired(reserve: Long = 0L) = cleanupExpired(stop(), System.nanoTime() + reserve, more)
-        val formatted = SpokenText.format(raw, options) { spoken ->
-            stats.sections++
-            val resolved = if (expired(70_000_000L)) spoken else history.resolve(spoken, boundary,
-                options.vocabulary + options.replacements.map { it.write } + options.fixes.map { it.meant },
-                closeCall.takeIf { ran == RanOn.Npu })
-            DevPlusCleanup.clean(context, resolved, options, ran == RanOn.Faster || ran == RanOn.Npu,
-                boundary = boundary, expired = { expired() }, stats = stats, note = note, cancelled = cancelled)
-                ?: SpokenCleanup.clean(resolved, "en")
+               cancelled: () -> Boolean, note: (String) -> Unit, audioMs: Int = 0): Boolean {
+        if (cancelled() || raw.isBlank()) return false
+        val spoken = SpokenText.prepareEnglish(raw, options)
+        if (spoken.isBlank()) return false
+        stats.audioParts++
+        val edge = if (pending.text.isEmpty()) history.boundary(raw) else {
+            val prior = RamblerContext.rollingTail(pending.text)
+            val ended = pending.lastRaw.trimEnd().lastOrNull()?.let { it in ".!?…" } == true
+            RamblerContext.Boundary(prior, !ended && RamblerContext.connects(raw), ended)
         }
-        if (cancelled() || formatted.isBlank()) return false
+        val resolved = if (cleanupExpired(stop(), System.nanoTime() + 70_000_000L, more)) spoken else
+            history.resolve(spoken, edge, options.vocabulary + options.replacements.map { it.write } +
+                options.fixes.map { it.meant }, closeCall.takeIf { ran == RanOn.Npu })
+        if (pending.text.isNotEmpty() && edge.join) stats.joins++
+        history.remember(raw)
+        if (pending.add(raw, resolved, edge, audioMs, more)) {
+            flush(context, options, out, ran, more, stop, cancelled, note)
+        }
+        return !cancelled()
+    }
+
+    /** Also called at the Stop barrier when the last audio was silence. */
+    fun flush(context: Context, options: SpeechOptions, out: StringBuilder, ran: RanOn?, more: Boolean,
+              stop: () -> Long, cancelled: () -> Boolean, note: (String) -> Unit) {
+        if (pending.text.isEmpty() || cancelled()) return
+        try {
+            pending.drain { spoken, raw ->
+                cleanBatch(context, options, out, spoken, raw, ran, more, stop, cancelled, note)
+            }
+        } catch (_: LinkageError) {
+            if (!cancelled()) recover(out)
+            note("Cleanup unavailable. Kept the recognized words.")
+        } catch (_: Exception) {
+            if (!cancelled()) recover(out)
+            note("Cleanup failed. Kept the recognized words.")
+        }
+    }
+
+    private fun cleanBatch(context: Context, options: SpeechOptions, out: StringBuilder, spoken: String,
+                           raw: String, ran: RanOn?, more: Boolean, stop: () -> Long, cancelled: () -> Boolean,
+                           note: (String) -> Unit) {
+        val tick = stop()
+        val budget = if (tick != 0L && System.nanoTime() - tick >= 200_000_000L)
+            RamblerContext.shortWindowWords else RamblerContext.windowWords
+        val boundary = history.boundary(spoken, budget)
+        fun expired() = cleanupExpired(stop(), System.nanoTime(), more)
+        stats.sections++
+        stats.peakContext = maxOf(stats.peakContext, boundary.prefix.length)
+        val cleaned = DevPlusCleanup.clean(context, spoken, options, ran == RanOn.Faster || ran == RanOn.Npu,
+            boundary = boundary, expired = ::expired, stats = stats, note = note, cancelled = cancelled)
+            ?: SpokenCleanup.clean(spoken, "en")
+        if (cancelled()) return
+        val formatted = SpokenText.afterCleanup(spoken, cleaned, options, "en")
+        if (formatted.isBlank()) return history.append(out, raw, spoken, history.boundary(spoken))
         if (boundary.join) stats.joins++
         if (boundary.revised) stats.overlapEdits++
         history.append(out, raw, formatted, boundary)
-        return true
     }
 }
