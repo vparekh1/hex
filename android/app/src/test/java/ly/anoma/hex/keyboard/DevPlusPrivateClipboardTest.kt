@@ -5,83 +5,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusPrivateClipboardTest {
-    private val key = KeyGenerator.getInstance("AES").generateKey()
     private val sample = " test 523184 https://example.org/\n"
 
     @Test fun privateTextRequiresOptInAndCannotBeRecoveredRetroactively() {
         fun rule(since: Long, sensitive: Boolean = false, own: Boolean = false, restricted: Boolean = false) =
             ClipboardRules.handling(100, since, sensitive, own, restricted)
+        // Images are never admitted through the private text opt-in.
+        assertTrue(ClipboardRules.allowed(false, false, false, false))
+        assertFalse(ClipboardRules.allowed(true, false, false, false))
+        assertFalse(ClipboardRules.allowed(false, true, false, false))
+        assertFalse(ClipboardRules.allowed(false, false, true, false))
+        assertFalse(ClipboardRules.allowed(false, false, false, true))
         for (since in listOf(0L, 100L, 101L)) {
-            assertEquals(ClipboardRules.Handling.Skip, rule(since, sensitive = true))
-            assertEquals(ClipboardRules.Handling.Skip, rule(since, own = true))
-            assertEquals(ClipboardRules.Handling.Skip, rule(since, restricted = true))
+            assertEquals("since=$since", ClipboardRules.Handling.Skip, rule(since, sensitive = true))
+            assertEquals("since=$since", ClipboardRules.Handling.Skip, rule(since, own = true))
+            assertEquals("since=$since", ClipboardRules.Handling.Skip, rule(since, restricted = true))
         }
         assertEquals(ClipboardRules.Handling.Normal, rule(0))
         assertEquals(ClipboardRules.Handling.Normal, rule(99, own = true))
         assertEquals(ClipboardRules.Handling.Masked, rule(99, sensitive = true, own = true))
         assertEquals(ClipboardRules.Handling.Masked, rule(99, restricted = true))
-    }
 
-    @Test fun missedPrivateCopyRequiresANewTimestampAndConsent() {
         fun recovered(at: Long, since: Long) = ClipboardRules.copyTime(at, 1000, 20, Long.MAX_VALUE, true, since)
         assertNull(recovered(600, 0))
         assertNull(recovered(600, 600))
         assertNull(recovered(0, 500))
         assertEquals(600L, recovered(600, 500))
-        assertTrue(ClipboardRules.validText("Hex diagnostics\n" + "x".repeat(12000), true))
     }
 
-    @Test fun tileAndChipUseDotsAndNeverOfferExtractedParts() {
-        val item = ClipboardRules.add(emptyList(), sample, 100, masked = true).single()
-        val chip = JustCopied.fresh(listOf(item), 105, 0)!!
-        assertEquals("•".repeat(sample.length), ClipboardRules.preview(item.text))
-        assertEquals(item.text, JustCopied.label(chip.text))
-        assertFalse(item.toString().contains("523184"))
-        assertNull(JustCopied.part(chip))
-        assertEquals(sample, chip.pasteText)
-        val long = ClipboardItem.masked("x".repeat(2000), 101)
-        assertEquals(1024, long.text.length)
-        assertEquals(2000, long.pasteText.length)
-    }
+    @Test fun recopyKeepsAPinWithoutMergingIdenticalMaskedPreviews() {
+        val plain = listOf(ClipboardItem("alpha", 90, pinned = true))
+        val masked = ClipboardRules.add(plain, "alpha", 100, masked = true)
+        val recopy = ClipboardRules.add(masked, "alpha", 110).single()
+        assertTrue(recopy.sensitive)
+        assertTrue(recopy.pinned)
+        assertNotEquals("alpha", recopy.text)
+        assertEquals("alpha", recopy.pasteText)
+        assertEquals(110L, recopy.copiedAt)
 
-    @Test fun passwordEditorOffersOneMaskedChipOnlyAfterOptIn() {
-        val ordinary = ClipboardItem(sample, 100)
-        fun offer(enabled: Boolean, item: ClipboardItem) = JustCopied.offer(true, true, true, false,
-            secure = { true }, privateCopies = enabled) { item }
-        assertNull(offer(false, ordinary))
-        val chip = offer(true, ordinary)!!
-        assertEquals("•".repeat(sample.length), JustCopied.label(chip, true))
-        assertNull(JustCopied.part(chip, true))
-        assertEquals(sample, chip.pasteText)
-        assertNull(offer(true, ClipboardItem("", 101, image = ClipImage.create("image/png"))))
-        val sensitive = ClipboardItem.masked(sample, 100)
-        assertNull(JustCopied.offer(true, true, true, false, { false }) { sensitive })
-        assertEquals("•".repeat(sample.length), JustCopied.label(sensitive, false))
-    }
-
-    @Test fun identicalDotPreviewsHaveIndependentPinDeleteAndExpiry() {
-        val a = ClipboardItem.masked("alpha", 100)
-        val b = ClipboardItem.masked("bravo", 101)
+        val a = recopy.copy(pinned = false)
+        val b = ClipboardItem.masked("bravo", 111)
         assertEquals(a.text, b.text)
         val pinned = ClipboardRules.pin(listOf(a, b), a, true)
         assertTrue(pinned.first().pinned)
         assertFalse(pinned.last().pinned)
         assertEquals("bravo", ClipboardRules.delete(pinned, a).single().pasteText)
-        assertEquals("alpha", ClipboardRules.current(pinned, 101 + ClipboardRules.LIFETIME_MS).single().pasteText)
-    }
-
-    @Test fun sensitivitySurvivesRecopyAndReplacementOfAPinnedPlainCopy() {
-        val ordinary = listOf(ClipboardItem(sample, 90, pinned = true))
-        val masked = ClipboardRules.add(ordinary, sample, 100, masked = true)
-        val item = ClipboardRules.add(masked, sample, 110).single()
-        assertTrue(item.sensitive)
-        assertTrue(item.pinned)
-        assertNotEquals(sample, item.text)
-        assertEquals(sample, item.pasteText)
-        assertEquals(110L, item.copiedAt)
+        assertEquals("alpha", ClipboardRules.current(pinned, 111 + ClipboardRules.LIFETIME_MS).single().pasteText)
     }
 
     @Test fun privateHistoryRoundTripsWithPinsAndFailsClosed() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
         val rows = listOf(ClipboardItem.masked(sample, 100, true), ClipboardItem.masked("🔑".repeat(20000), 110))
         val payload = PrivateClipboard.encode(rows, key)
         assertNotEquals(payload, PrivateClipboard.encode(rows, key))

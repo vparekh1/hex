@@ -5,9 +5,9 @@ import org.junit.Test
 
 // Original iOS cases with the Dev Plus number policy and the truncation table.
 class DevPlusGuardTest {
-    @Test fun devPlusCleanup() {
-        fun check(expected: Boolean, original: String, cleaned: String) {
-            assertEquals("$original -> $cleaned", expected, TranscriptGuard.accept(original, cleaned))
+    @Test fun transcriptGuardPreservesMeaningAcrossBothProfiles() {
+        fun check(expected: Boolean, original: String, cleaned: String, ramble: Boolean = false) {
+            assertEquals("$original -> $cleaned", expected, TranscriptGuard.accept(original, cleaned, ramble))
         }
         check(true, "we should use cloud code on tuesday, no wait, wednesday", "We should use Claude Code on Wednesday.")
         check(true, "meet at ten on thursday and bring the notes", "Meet at ten on Thursday, and bring the notes.")
@@ -16,17 +16,14 @@ class DevPlusGuardTest {
         check(false, "do not delete the file", "delete the file")
         check(false, "I don't think that is right", "I think that is right")
         check(false, "I will go tomorrow", "I will not go tomorrow")
-        check(false, "ship it", "ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ship it ")
+        check(false, "ship it", "ship it ".repeat(30))
         check(false, "", "")
         check(false, "ship it", "   ")
         check(false, "what time is the meeting", "The weather tomorrow will be sunny and warm.")
-        check(true, "we should use cloud code on tuesday, no wait, wednesday", "We should use Claude Code on Wednesday.")
         check(true, "open get hub and cloud code", "Open GitHub and Claude Code.")
         check(true, "open the file in vs code", "Open the file in VS Code.")
         check(true, "i i think we should ship", "I think we should ship.")
         check(true, "we we should ship it", "We should ship it.")
-        check(true, "i'll send it tomorrow, i mean, i'll send it today", "I'll send it today.")
-        check(true, "i want, i mean, i need the report", "I need the report.")
         check(true, "i'll send it tomorrow, i mean, i'll send it today", "I'll send it today.")
         check(true, "i want, i mean, i need the report", "I need the report.")
         check(true, "send it on tuesday actually wednesday", "Send it on Wednesday.")
@@ -58,6 +55,12 @@ class DevPlusGuardTest {
         check(false, "the team wants to delay the launch until march but i would rather we ship", "We ship.")
         check(false, "tell sarah the launch plan and the budget are ready for review, sorry for the delay", "For the delay.")
 
+        val raw = "I think we should move the meeting, can we move it to Friday at 2:30?"
+        check(true, raw, "Can we move the meeting to Friday at 2:30?", true)
+        check(true, raw, "Can we move the meeting to Friday at 3:30?", true)
+        check(false, raw, "Sure, we should move the meeting to Friday at 2:30.", true)
+        check(false, "Do not delete the file", "Delete the file.", true)
+        check(false, "Meet at 2:30", "<think>Meet at 2:30", true)
     }
 
     @Test fun bothModesAllowNumbersQuestionMarksAndColonsWhileKeepingTheOtherChecks() {
@@ -75,14 +78,5 @@ class DevPlusGuardTest {
             assertFalse(accepts("Here is a message to send", "Here is the message to send."))
             assertFalse(accepts("Call me at two", "<think>Call me at 2."))
         }
-    }
-
-    @Test fun ramblerAllowsChangedTimesAndRejectsReplies() {
-        val raw = "I think we should move the meeting, can we move it to Friday at 2:30?"
-        assertTrue(TranscriptGuard.accept(raw, "Can we move the meeting to Friday at 2:30?", true))
-        assertTrue(TranscriptGuard.accept(raw, "Can we move the meeting to Friday at 3:30?", true))
-        assertFalse(TranscriptGuard.accept(raw, "Sure, we should move the meeting to Friday at 2:30.", true))
-        assertFalse(TranscriptGuard.accept("Do not delete the file", "Delete the file.", true))
-        assertFalse(TranscriptGuard.accept("Meet at 2:30", "<think>Meet at 2:30", true))
     }
 }

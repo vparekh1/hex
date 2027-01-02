@@ -1205,7 +1205,7 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             preview.next()
         }
         // Finger-up immediately performs the final decode and invalidates any pending preview.
-        if (!lifting) swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores, s.strength) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores, s.strength, lifting) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
         return true
     }
 

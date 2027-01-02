@@ -5,42 +5,50 @@ import org.junit.Test
 import java.util.concurrent.CancellationException
 
 class DevPlusCpuTest {
-    @Test fun measuresTailSeparatelyFromTotalWork() {
+    @Test fun measureSeparatesTailAndWorkAndDoesNotCreditTimeouts() {
         assertEquals(10, S1Benchmark.samples.size)
-        var clock = 0L
-        var section = 0
-        val result = S1Benchmark.measure(500, { false }, {}, { clock }) { _, prepare ->
-            clock += if (prepare) 500 else 2000
-            if (prepare) "1" else when (val i = section++) {
-                in 0..9 -> S1Benchmark.samples[i].text.also { assertEquals(70, it.split(' ').size) }
-                else -> VulkanCheck.cases[i - 10].first
+        for (timeout in listOf(false, true)) {
+            var clock = 0L
+            var section = 0
+            val prepMs = if (timeout) 200L else 500L
+            val rewriteMs = if (timeout) 12000L else 2000L
+            val result = S1Benchmark.measure(if (timeout) 0 else 500, { false }, {}, { clock }) { _, prepare ->
+                clock += if (prepare) prepMs else rewriteMs
+                when {
+                    prepare -> "1"
+                    timeout -> null
+                    section < 10 -> S1Benchmark.samples[section++].text.also { assertEquals(70, it.split(' ').size) }
+                    else -> VulkanCheck.cases[section++ - 10].first
+                }
+            }
+            val expected = if (timeout) listOf("0/10 accepted · 10 fallbacks", "5 min · 12.0 s (fallback)", "0/2 exact")
+                else listOf("5 min · 2.0 s", "Rambler work 25.0 s", "700 → 700 words", "10/10 passed", "2/2 exact")
+            for (part in expected) assertTrue("Missing $part in $result", part in result)
+        }
+    }
+
+    @Test fun benchmarksStopAtCancellationDuringPreparation() {
+        var stopped = false
+        fun prepare(preparing: Boolean): String {
+            assertTrue(preparing)
+            assertFalse(stopped)
+            stopped = true
+            return "1"
+        }
+        assertThrows("CPU", CancellationException::class.java) {
+            S1Benchmark.measure(100, { stopped }, {}, { 0 }) { _, prep -> prepare(prep) }
+        }
+        stopped = false
+        assertThrows("Rambler", CancellationException::class.java) {
+            ly.anoma.hex.diagnostics.RamblerLengths.compare({ stopped }, {}, { 0L }) { _, prep ->
+                S1Rewrite.Attempt(prepare(prep))
             }
         }
-        assertTrue(result, result.contains("5 min · 2.0 s"))
-        assertTrue(result.contains("Rambler work 25.0 s"))
-        assertTrue(result.contains("700 → 700 words"))
-        assertTrue(result.contains("10/10 passed"))
-        assertTrue(result.contains("2/2 exact"))
-    }
-
-    @Test fun timeoutsAndUnsafeResponsesAreNotSuccessfulRewrites() {
-        var clock = 0L
-        val result = S1Benchmark.measure(0, { false }, {}, { clock }) { _, prepare ->
-            clock += if (prepare) 200 else 12000
-            if (prepare) "1" else null
-        }
-        assertTrue(result, result.contains("0/10 accepted · 10 fallbacks"))
-        assertTrue(result.contains("5 min · 12.0 s (fallback)"))
-        assertTrue(result.contains("0/2 exact"))
-    }
-
-    @Test fun cancelStopsBeforeAnotherNativeCall() {
-        var stopped = false
-        assertThrows(CancellationException::class.java) {
-            S1Benchmark.measure(100, { stopped }, {}, { 0 }) { _, _ ->
-                assertFalse(stopped)
-                stopped = true
-                "1"
+        var calls = 0
+        assertThrows("Prefix check", CancellationException::class.java) {
+            S1PrefixCheck.report("CPU", { calls > 0 }, { 0L }) { _, _ ->
+                assertEquals(0, calls++)
+                S1Rewrite.Attempt("Ready")
             }
         }
     }
@@ -63,7 +71,7 @@ class DevPlusCpuTest {
         }
     }
 
-    @Test fun comparesTheSamePromptsAtAllThreeStreamingBoundaries() {
+    @Test fun comparesVerifiedEnginesAtAllThreeStreamingBoundaries() {
         val cpuInputs = mutableListOf<Pair<Boolean, String>>()
         val gpuInputs = mutableListOf<Pair<Boolean, String>>()
         val cpu = simulate(cpuInputs)
@@ -81,33 +89,27 @@ class DevPlusCpuTest {
         assertTrue(result.contains("Rambler work 13.0 s"))
         assertTrue(S1Benchmark.compare(gpu, cpu).contains("CPU saves 1.2 s"))
         assertTrue(S1Benchmark.compare(cpu, cpu).contains("Within 0.1 s"))
-    }
 
-    @Test fun startupBacklogDropsOutOnceTheWorkerCatchesUp() {
-        val report = simulate(loadMs = 120000)
-        assertEquals(listOf(10000L, 2000L, 2000L), report.waits.map { it.ms })
-    }
-
-    @Test fun aFailedSectionSuppressesSpeedClaimsForEveryAffectedDuration() {
-        val cpu = simulate()
-        val gpu = simulate(decodeMs = 500, reject = 5)
-        assertEquals(listOf(0, 1, 1), gpu.waits.map { it.fallbacks })
-        val result = S1Benchmark.compare(cpu, gpu)
-        assertEquals(1, result.lines().count { "Vulkan saves" in it })
-        assertEquals(2, result.lines().count { "Skipped comparison" in it })
+        val backlog = simulate(loadMs = 120000)
+        assertEquals(listOf(10000L, 2000L, 2000L), backlog.waits.map { it.ms })
+        val failed = simulate(decodeMs = 500, reject = 5)
+        assertEquals(listOf(0, 1, 1), failed.waits.map { it.fallbacks })
+        val lines = S1Benchmark.compare(cpu, failed).lines()
+        assertEquals(1, lines.count { "Vulkan saves" in it })
+        assertEquals(2, lines.count { "Skipped comparison" in it })
         val late = simulate(decodeMs = 12001)
         assertEquals(0, late.accepted)
         assertFalse(S1Benchmark.compare(late, cpu).contains("saves"))
-    }
 
-    @Test fun acceleratorProfilesAreSeparateAndExpireOnFirmwareChange() {
+        // Compare each verified engine against the same CPU run.
         for (engine in S1Engine.entries) {
             assertEquals(engine, S1Engine.verified(engine.profile("A"), "A"))
             assertEquals(S1Engine.Cpu, S1Engine.verified(engine.profile("A"), "B"))
         }
         assertEquals(S1Engine.Cpu, S1Engine.verified("llama-1.3.0-s1-q6-v1/A", "A"))
+        val accelerated = simulate(decodeMs = 500)
         for (label in listOf("Hexagon NPU", "Vulkan fast")) {
-            val result = S1Benchmark.compare(simulate(), simulate(decodeMs = 500), label)
+            val result = S1Benchmark.compare(cpu, accelerated, label)
             assertTrue(result, result.contains("$label saves 1.5 s"))
             assertTrue(result, result.contains("$label · 10/10"))
         }

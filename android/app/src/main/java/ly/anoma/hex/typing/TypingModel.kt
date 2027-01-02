@@ -17,6 +17,7 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
     private fun u8(pos: Int) = data.get(pos).toInt() and 255
     private fun int(pos: Int) = data.getInt(pos)
     val words = int(8)
+    @Volatile internal var tapIndex: EnglishTapIndex? = null
     val pairs = int(12)
     private val blobBytes = int(16)
     val alphabet = int(20)
@@ -150,9 +151,25 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
     }
     val neverSuggest = NeverSuggest(this, list)
     fun context(spelling: String) = neverSuggest.context(spelling, index(spelling))
+    // Only 294 English rows have 128+ links. Keep dictionary suggestions only,
+    // before personal or neural ranking. Key by model ID and filtering policy.
+    private val frequentRows = object : LinkedHashMap<Int, List<String>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, List<String>>?) = size > 640
+    }
+
     /** The three likeliest allowed words after `previous`; [fill] tops a short list up with the
      * commonest words. */
     fun nextWords(previous: Int, swears: Boolean, fill: Boolean = true): List<String> {
+        if (fill || previous < 0 || int(rows + 4 * (previous + 1)) - int(rows + 4 * previous) < 128)
+            return scanNextWords(previous, swears, fill)
+        val key = previous * 2 + if (swears) 1 else 0
+        synchronized(frequentRows) { frequentRows[key]?.let { return it } }
+        val result = java.util.Collections.unmodifiableList(scanNextWords(previous, swears, false))
+        synchronized(frequentRows) { frequentRows[key] = result }
+        return result
+    }
+
+    internal fun scanNextWords(previous: Int, swears: Boolean, fill: Boolean): List<String> {
         if (previous < 0) return completions("", swears, previous).map { text(it) }
         val best = ArrayList<Int>(4)
         for (at in int(rows + 4 * previous) until int(rows + 4 * (previous + 1))) {
@@ -226,17 +243,75 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
     private val pairSeeds = object : LinkedHashMap<SeedKey, IntArray>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<SeedKey, IntArray>?) = size > 256
     }
+    // Pre-index reference for the on-device comparison. Merge both sorted ranges in order.
+    internal fun scanCompletionsAfter(prefix: String, previous: Int, swears: Boolean): IntArray {
+        if (prefix.length !in 1..3) return IntArray(0)
+        val r = range(prefix)
+        if (r == 0L) return IntArray(0)
+        val lo = (r ushr 32).toInt(); val hi = r.toInt()
+        var link = 0; var end = 0
+        if (previous >= 0) {
+            link = int(rows + 4 * previous); end = int(rows + 4 * (previous + 1))
+            var upper = end
+            while (link < upper) {
+                val mid = (link + upper) ushr 1
+                if (int(seconds + 4 * mid) < lo) link = mid + 1 else upper = mid
+            }
+        }
+        val context = neverSuggest.restrictedContext(previous)
+        val best = IntArray(2) { -1 }; val ranks = IntArray(2) { Int.MAX_VALUE }
+        var next = if (link < end) int(seconds + 4 * link) else hi
+        for (i in lo until hi) {
+            val unigram = u8(uni + i)
+            var cost = unigram + 7 // 0.92 nats of unigram backoff, in eighths of a nat.
+            if (i == next) {
+                cost = minOf(cost, u8(bi + link))
+                link++
+                next = if (link < end) int(seconds + 4 * link) else hi
+            }
+            val rank = cost * 256 + unigram
+            if (length(i) <= prefix.length || length(i) > prefix.length + 8 || rank >= ranks[1]) continue
+            if (neverSuggest.blocks(i, swears, context)) continue
+            if (rank < ranks[0]) { best[1] = best[0]; ranks[1] = ranks[0]; best[0] = i; ranks[0] = rank }
+            else { best[1] = i; ranks[1] = rank }
+        }
+        return best.filter { it >= 0 }.toIntArray()
+    }
     // exp(-cost) for each stored unigram cost byte (cost = byte / 8 nats).
     private val frequency = DoubleArray(256) { kotlin.math.exp(-it / 8.0) }
     @Volatile private var wordStart: DoubleArray? = null
-    @Volatile private var lastContinuation: Pair<String, DoubleArray?>? = null
-    /** How much of the word list's frequency goes on from `prefix` with each letter, by letter code
-     * (iOS TypingDecoderModel.continuations): null when no word starts with it, or every one ends
-     * there. The word start's, the costliest (every word), and the last prefix's are kept. */
+    private class LastMass(val range: Long, val depth: Int, val mass: DoubleArray?)
+    @Volatile private var lastContinuation: LastMass? = null
+    // One slot per one- or two-code English prefix. All values are read-only after
+    // publication. Keep no typed strings, and leave large alphabets on the scan path.
+    private val shortMass = if (language == "en" && alphabet <= 31)
+        java.util.concurrent.atomic.AtomicReferenceArray<DoubleArray>((alphabet + 1) * (alphabet + 1)) else null
+
+    /** Frequency of the next letter by model code. Treat the returned array as read-only. */
     fun continuations(prefix: String): DoubleArray? {
-        if (prefix.isEmpty()) wordStart?.let { return it }
-        lastContinuation?.let { if (it.first == prefix) return it.second }
+        val slots = shortMass
+        if (slots != null && prefix.length in 1..2) {
+            val first = code(prefix[0])
+            val second = if (prefix.length == 1) 0 else code(prefix[1])
+            if (first == 0 || prefix.length == 2 && second == 0) return null
+            val index = first * (alphabet + 1) + second
+            slots.get(index)?.let { return it.takeIf { it.isNotEmpty() } }
+            val mass = scanContinuations(prefix)
+            slots.compareAndSet(index, null, mass ?: DoubleArray(0))
+            return mass
+        }
+        if (prefix.isEmpty()) return scanContinuations(prefix)
         val r = range(prefix)
+        lastContinuation?.let { if (it.range == r && it.depth == prefix.length) return it.mass }
+        return scanContinuations(prefix, r).also { lastContinuation = LastMass(r, prefix.length, it) }
+    }
+
+    internal fun scanContinuations(prefix: String): DoubleArray? {
+        if (prefix.isEmpty()) wordStart?.let { return it }
+        return scanContinuations(prefix, range(prefix))
+    }
+
+    private fun scanContinuations(prefix: String, r: Long): DoubleArray? {
         val mass = if (r == 0L) null else {
             val depth = prefix.length
             val out = DoubleArray(alphabet + 1)
@@ -249,7 +324,7 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
             }
             out.takeIf { any }
         }
-        if (prefix.isEmpty()) wordStart = mass else lastContinuation = prefix to mass
+        if (prefix.isEmpty()) wordStart = mass
         return mass
     }
     private fun range(prefix: String): Long {

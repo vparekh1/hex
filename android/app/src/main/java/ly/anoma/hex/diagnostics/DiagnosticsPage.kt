@@ -45,8 +45,8 @@ internal fun DiagnosticsPage() {
     val app by Diagnostics.app.collectAsState()
     val keyboard by Diagnostics.keyboard.collectAsState()
     val last by lastDictation.collectAsState()
-    val rambler by Diagnostics.rambler.collectAsState()
-    val running = rambler.progress != null
+    val labRun by Diagnostics.labRun.collectAsState()
+    val running = labRun.progress != null
     val busy = app is Diagnostics.Speed.Running || keyboard is Diagnostics.Speed.Running || running
     val view = LocalView.current
     // The tap counts change while the person types in another app: read again on coming back and after each test tap.
@@ -59,6 +59,29 @@ internal fun DiagnosticsPage() {
     }
     Label(stringResource(R.string.diagnostics_contents), muted = true, size = 14, lines = Int.MAX_VALUE)
     Card { Entry(stringResource(R.string.diagnostics_check), value = "", action = { Diagnostics.check(context) }) }
+    val performance = Diagnostics.LabCheck.Performance
+    if (BuildConfig.DEBUG) Group("Dev Plus performance") {
+        val active = running && labRun.check == performance
+        val waiting = keyboard == Diagnostics.Speed.Waiting
+        Entry("Run full performance report", when {
+            active -> labRun.progress
+            waiting -> "Finish the queued keyboard speed test first."
+            else -> "Compare typing, swipes, dictionary, emoji, clipboard and S1-mini. Includes media and swipe activity counts. Uses fixed examples, no microphone."
+        }, value = if (active) "Cancel" else "Run", action = when {
+            active -> Diagnostics::cancelCheck
+            busy || waiting -> null
+            else -> ({ Diagnostics.runCheck(context, performance) })
+        }, titleLines = 3, noteLines = Int.MAX_VALUE)
+        labRun.reports[performance]?.let { result ->
+            var copied by remember(result) { mutableStateOf(false) }
+            Rule()
+            Action(if (copied) "Copied" else "Copy performance report") {
+                context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(hexClip("Hex performance", result))
+                copied = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
+            }
+            Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
+        }
+    }
     Group(stringResource(R.string.diagnostics_speed)) {
         Label(stringResource(R.string.diagnostics_speed_detail), size = 14, muted = true, lines = Int.MAX_VALUE,
             mod = Modifier.padding(horizontal = 16.dp).padding(top = 12.dp))
@@ -71,32 +94,34 @@ internal fun DiagnosticsPage() {
     if (BuildConfig.DEBUG) Group("English Rambler") {
         val waiting = keyboard == Diagnostics.Speed.Waiting
         val queued = "Finish the queued keyboard speed test first."
-        for (check in Diagnostics.RamblerCheck.entries) {
-            if (check != Diagnostics.RamblerCheck.Clip) Rule()
-            val active = running && rambler.check == check
+        for (check in Diagnostics.LabCheck.entries) {
+
+            val active = running && labRun.check == check
             val (title, detail) = when (check) {
-                Diagnostics.RamblerCheck.Clip -> "Test Rambler" to
+                Diagnostics.LabCheck.Performance -> continue
+                Diagnostics.LabCheck.Clip -> "Test Rambler" to
                     "Check wording, hints and punctuation at a split. Includes the 11-second clip. No microphone."
-                Diagnostics.RamblerCheck.Windows -> "Compare context lengths" to
+                Diagnostics.LabCheck.Windows -> "Compare context lengths" to
                     "Measure S1-mini on 15, 30, 45, 60 and 90 seconds of fixed English text. Three runs each."
-                Diagnostics.RamblerCheck.Lengths -> "Compare long rambles" to
+                Diagnostics.LabCheck.Lengths -> "Compare long rambles" to
                     "Compare rolling and whole transcript cleanup for 2, 3 and 5 minutes. Fixed text, no microphone."
             }
+            if (check != Diagnostics.LabCheck.Clip) Rule()
             Entry(title, when {
-                active -> rambler.progress
+                active -> labRun.progress
                 waiting -> queued
                 else -> detail
             }, value = when {
                 active -> "Cancel"
-                check == Diagnostics.RamblerCheck.Clip -> "Run"
+                check == Diagnostics.LabCheck.Clip -> "Run"
                 else -> "Compare"
             }, action = when {
-                active -> Diagnostics::cancelRambler
+                active -> Diagnostics::cancelCheck
                 busy || waiting -> null
-                else -> ({ Diagnostics.runRambler(context, check) })
+                else -> ({ Diagnostics.runCheck(context, check) })
             }, titleLines = 3, noteLines = Int.MAX_VALUE)
         }
-        for (result in rambler.reports.values.reversed()) {
+        for (result in (labRun.reports - performance).values.reversed()) {
             Rule()
             Label(result, size = 14, lines = Int.MAX_VALUE, mod = Modifier.padding(16.dp))
         }
@@ -119,12 +144,12 @@ internal fun DiagnosticsPage() {
         Entry(stringResource(R.string.diagnostics_pulse), stringResource(R.string.diagnostics_pulse_detail), "", { Diagnostics.strongPulse(context) })
     }
     if (facts == null && app == Diagnostics.Speed.Idle && keyboard == Diagnostics.Speed.Idle && last == null &&
-        rambler.reports.isEmpty()) {
+        labRun.reports.isEmpty()) {
         Label(stringResource(R.string.diagnostics_none), muted = true, size = 14, lines = Int.MAX_VALUE)
         return
     }
     val base = report(facts, app, keyboard, taps, last)
-    val text = (listOf(base) + rambler.reports.values).joinToString("\n")
+    val text = (listOf(base) + labRun.reports.values).joinToString("\n")
     var copied by remember(text) { mutableStateOf(false) }
     Card {
         SelectionContainer {

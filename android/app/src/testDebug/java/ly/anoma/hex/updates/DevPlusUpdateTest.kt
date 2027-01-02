@@ -12,47 +12,46 @@ class DevPlusUpdateTest {
          "signer_sha256":"$signer","sha256":"${"b".repeat(64)}","expires_at":"2027-01-15T01:52:04Z"}
     """.trimIndent()
 
-    @Test fun onlyOfferNewerSignedBuildsBeforeExpiry() {
-        val item = requireNotNull(DevPlusBuild.parse(record))
-        assertEquals(53070199887L, item.run)
-        assertEquals(DevPlusBuild.State.AVAILABLE, item.state(10, signer, item.expires - 1))
-        assertEquals(DevPlusBuild.State.EXPIRED, item.state(10, signer, item.expires))
-        assertEquals(DevPlusBuild.State.CURRENT, item.state(11, signer, 1))
-        assertEquals(DevPlusBuild.State.CURRENT, item.state(12, signer, 1))
-        assertEquals(DevPlusBuild.State.WRONG_KEY, item.state(10, "c".repeat(64), 1))
+    private val artifact by lazy { requireNotNull(DevPlusBuild.parse(record)) }
+    private val release by lazy { record.replaceFirst("{", "{\"release\":\"${artifact.url}\",") }
+
+    @Test fun onlyNewerSignedBuildsAreOfferedAndOnlyMatchingReleasesCanInstall() {
+        assertEquals(53070199887L, artifact.run)
+        val durable = requireNotNull(DevPlusBuild.parse(release))
+        for (build in listOf(artifact, durable)) {
+            val kind = if (build.published) "release" else "artifact"
+            assertEquals(kind, DevPlusBuild.State.AVAILABLE, build.state(10, signer, artifact.expires - 1))
+            for (code in listOf(11L, 12L))
+                assertEquals("$kind installed=$code", DevPlusBuild.State.CURRENT, build.state(code, signer, 1))
+            val otherKey = "c".repeat(64)
+            assertEquals(kind, DevPlusBuild.State.WRONG_KEY, build.state(10, otherKey, 1))
+            val apk = ApkIdentity("ly.anoma.hex.devplus", 11, build.version, signer)
+            fun valid(item: ApkIdentity, code: Long = 10) = build.matches(apk.name, code, signer, item)
+            assertEquals("$kind direct install", build === durable, valid(apk))
+            assertFalse("$kind same version", valid(apk, 11))
+            for (mismatch in listOf(apk.copy(name = "ly.anoma.hex"), apk.copy(version = "wrong"),
+                apk.copy(code = 12), apk.copy(signer = otherKey)))
+                assertFalse("$kind $mismatch", valid(mismatch))
+        }
+        assertEquals(DevPlusBuild.State.EXPIRED, artifact.state(10, signer, artifact.expires))
+        assertEquals(DevPlusBuild.State.AVAILABLE, durable.state(10, signer, Long.MAX_VALUE))
     }
 
     @Test fun rejectUnexpectedLinksAndBadMetadata() {
         for (invalid in listOf("{}", record.take(70), record.replace("github.com", "example.org"),
             record.replace("/artifacts/1", "/artifacts/2"), record.replace("-dev-plus.", "-preview."),
-            record.replace(signer, "a"), record.replace("2027-01", "2027-13"))) {
-            assertNull(DevPlusBuild.parse(invalid))
+            record.replace(signer, "a"), record.replace("2027-01", "2027-13"),
+            release.replace("releases/download", "releases/elsewhere"))) {
+            assertNull(invalid, DevPlusBuild.parse(invalid))
         }
     }
 
-    @Test fun durableReleaseMustMatchTheInstalledAppAndFeed() {
-        val old = requireNotNull(DevPlusBuild.parse(record))
-        val text = record.replaceFirst("{", "{\"release\":\"${old.url}\",")
-        val build = requireNotNull(DevPlusBuild.parse(text))
-        assertEquals(DevPlusBuild.State.AVAILABLE, build.state(10, signer, Long.MAX_VALUE))
-        assertNull(DevPlusBuild.parse(text.replace("releases/download", "releases/elsewhere")))
-        val apk = ApkIdentity("ly.anoma.hex.devplus", 11, build.version, signer)
-        fun valid(item: ApkIdentity, code: Long = 10) = build.matches(apk.name, code, signer, item)
-        assertTrue(valid(apk))
-        assertFalse(valid(apk, 11))
-        assertFalse(valid(apk.copy(name = "ly.anoma.hex")))
-        assertFalse(valid(apk.copy(version = "wrong")))
-        assertFalse(valid(apk.copy(code = 12)))
-        assertFalse(valid(apk.copy(signer = "c".repeat(64))))
-    }
-
     @Test fun onlyAllowGithubAssetRedirects() {
-        fun allows(url: String) = DevPlusApk.allowedRedirect(java.net.URL(url))
-        assertTrue(allows("https://release-assets.githubusercontent.com/path"))
-        assertFalse(allows("http://release-assets.githubusercontent.com/path"))
-        assertFalse(allows("https://release-assets.githubusercontent.com.example.org/path"))
-        assertFalse(allows("https://bad@release-assets.githubusercontent.com/path"))
-        assertFalse(allows("https://release-assets.githubusercontent.com:8443/path"))
+        val host = "release-assets.githubusercontent.com"
+        assertTrue(DevPlusApk.allowedRedirect(java.net.URI("https://$host/path").toURL()))
+        for (url in listOf("http://$host/path", "https://$host.example.org/path",
+            "https://bad@$host/path", "https://$host:8443/path"))
+            assertFalse(url, DevPlusApk.allowedRedirect(java.net.URI(url).toURL()))
     }
 
     @Test fun rejectDamagedAndOversizedDownloads() {
@@ -62,7 +61,7 @@ class DevPlusUpdateTest {
         DevPlusApk.transfer(bytes.inputStream(), out, digest, -1)
         assertArrayEquals(bytes, out.toByteArray())
         for (size in listOf(0, 1, 20, Long.MAX_VALUE)) {
-            assertThrows(IllegalArgumentException::class.java) {
+            assertThrows("declared bytes=$size", IllegalArgumentException::class.java) {
                 DevPlusApk.transfer(bytes.inputStream(), null, digest, size)
             }
         }

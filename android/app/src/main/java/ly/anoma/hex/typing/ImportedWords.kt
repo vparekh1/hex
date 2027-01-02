@@ -120,7 +120,7 @@ internal object ImportedWords {
             if (hit != null && hit.path == file.path && hit.lastModified == lastModified && hit.length == length) {
                 hit.words
             } else {
-                val words = file.useLines { lines -> lines.mapNotNull(::word).take(LIMIT).toList() }
+                val words = PersonalWords.Imports(file.useLines { lines -> lines.mapNotNull(::word).take(LIMIT).toList() })
                 cached = Cached(file.path, lastModified, length, words)
                 words
             }
@@ -133,7 +133,7 @@ internal object ImportedWords {
         val temp = File(context.filesDir, "imported-words.tmp")
         temp.writeText(words.joinToString("\n"))
         if (!temp.renameTo(target)) { target.delete(); temp.renameTo(target) }
-        val kept = words.mapNotNull(::word).take(LIMIT)
+        val kept = PersonalWords.Imports(words.mapNotNull(::word).take(LIMIT))
         synchronized(this) {
             cached = Cached(target.path, target.lastModified(), target.length(), kept)
         }

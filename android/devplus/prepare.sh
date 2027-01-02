@@ -21,7 +21,8 @@ url=https://github.com/anomalyco/hex/releases/download/ios-typing-lm-v1/HexTypin
 curl --fail --location --retry 3 --silent --show-error "$url" -o "$bundle"
 python3 ../app/src/main/cpp/typing/pack-typing.py "$bundle" "$debug/assets/typing-lm"
 
-bin="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/27.2.12479018}"
+bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$bin/aarch64-linux-android31-clang++" -O3 -std=c++17 -shared -fPIC -fvisibility=hidden -static-libstdc++ \
     -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 ../app/src/main/cpp/typing/typing.cpp -o "$libs/libhextyping.so"
 "$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhextyping.so" -P ../app/src/main/cpp/check-imports.cmake
@@ -29,6 +30,12 @@ export CC_aarch64_linux_android="$bin/aarch64-linux-android31-clang"
 export AR_aarch64_linux_android="$bin/llvm-ar"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+# Only stage S1 files. This can run while Cargo builds the independent cleanup engine.
+s1_pid=
+if [[ ${GITHUB_ACTIONS:-} == true && ${HEX_S1_REBUILD:-0} != 1 ]]; then
+    python3 ../app/src/main/cpp/reuse_s1.py "$ndk" &
+    s1_pid=$!
+fi
 cargo build --locked --release --target aarch64-linux-android
 cp target/aarch64-linux-android/release/libhexcleanup.so "$libs/"
 "$bin/llvm-nm" -D --defined-only "$libs/libhexcleanup.so" > target/exports.txt
@@ -38,7 +45,22 @@ done
 # Run Hex's unchanged policy early, before the longer Gradle build.
 "$ANDROID_HOME/cmake/3.22.1/bin/cmake" -DNM="$bin/llvm-nm" -DLIB="$libs/libhexcleanup.so" -P ../app/src/main/cpp/check-imports.cmake
 
-bash ../app/src/main/cpp/s1/build.sh
+# The app, Rust cleanup engine and typing kernels are still built from source.
+# Force a cold build with HEX_S1_REBUILD=1. Any cache miss builds normally.
+if [[ -n $s1_pid ]] && wait "$s1_pid"; then
+    for lib in "$libs"/libhexs1*.so; do
+        cmake -DNM="$bin/llvm-nm" -DLIB="$lib" -P ../app/src/main/cpp/check-imports.cmake
+    done
+    "$bin/llvm-readelf" -d "$libs/libhexs1_htp.so" | grep -F '[libcdsprpc.so]'
+    "$bin/llvm-readelf" -d "$libs/libhexs1_vk.so" | grep -F '[libvulkan.so]'
+    "$bin/llvm-nm" -D --defined-only "$libs/libhexs1_vk.so" > target/s1-exports.txt
+    for method in setup load run abort release configureVulkan vulkanStatus; do
+        grep -F "Java_ly_anoma_hex_speech_S1Native_$method" target/s1-exports.txt
+    done
+    test ! -e "$libs/libcdsprpc.so"
+else
+    bash ../app/src/main/cpp/s1/build.sh
+fi
 cat >> "$assets/NOTICE" <<'NOTICE'
 S1-mini by Superwhisper, Copyright 2026 Superwhisper
 Derived from Qwen3-0.6B, Copyright 2024 Alibaba Cloud.

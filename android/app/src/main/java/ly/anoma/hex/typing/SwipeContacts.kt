@@ -14,6 +14,27 @@ internal class SwipeContacts private constructor(
     private val fullNames: Set<String>,
     private val byPart: Map<String, Set<String>>
 ) {
+    // One prepared contact list, scoped to this permission-checked snapshot. Never cache
+    // a field, a learned continuation, or even the preceding word. Only the filtering policy
+    // depends on the preceding word. Pair probabilities are computed afresh at decode time.
+    private class Prepared(val decoder: SpatialDecoder, val personal: PersonalWords?, val filter: Int,
+                           val swears: Boolean, val reader: SwipeReader)
+    private var prepared: Prepared? = null
+
+    fun reader(decoder: SpatialDecoder, selected: Map<String, String>, previous: String?,
+               swears: Boolean): SwipeReader {
+        fun create() = SwipeReader(decoder, selected).apply { prepare(swears, previous) }
+        if (selected !== names || selected.isEmpty()) return create()
+        val model = decoder.model
+        val filter = model.neverSuggest.restrictedContext(previous?.lowercase()?.let(model::index) ?: -1)
+        val personal = decoder.personal
+        prepared?.let {
+            if (it.decoder === decoder && it.personal === personal && it.swears == swears && it.filter == filter)
+                return it.reader
+        }
+        return create().also { prepared = Prepared(decoder, personal, filter, swears, it) }
+    }
+
     fun forText(before: String): Map<String, String> {
         val line = before.takeLast(96).substringAfterLast('\n').trimEnd()
         val last = line.takeLastWhile { it.isLetter() || it in "-'’" }

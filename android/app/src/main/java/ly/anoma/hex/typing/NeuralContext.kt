@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit
 
 /** One pending boundary, never a backlog of typed text. The IME only looks up completed rows.
  * A new field invalidates even an in-flight prediction for exactly the same text. */
-internal class NeuralContext(private val load: (String) -> Predictor) {
+internal class NeuralContext(private val reuseRows: Boolean = true, private val load: (String) -> Predictor) {
     fun interface Predictor { fun predict(text: String): TypingScores }
 
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "Hex typing") }
@@ -117,7 +117,7 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
                         val prefix = key(text)
                         val hit = synchronized(this) {
                             if (latest !== request) throw Stale()
-                            when (prefix) {
+                            if (!reuseRows) null else when (prefix) {
                                 prior?.first -> prior?.second
                                 earlier?.first -> earlier?.second
                                 else -> null

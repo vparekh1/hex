@@ -235,3 +235,13 @@ for half in false true; do
 done
 g++ -std=c++17 -O2 smoke/copy_decode.cpp -o /tmp/copy-test && /tmp/copy-test
 ```
+
+## Compare performance on this phone
+
+Use **Labs → Diagnostics → Dev Plus performance → Run full performance report**, then **Copy performance report**. Use the keyboard, clipboard panel and GIF search first if you want activity counts. The report compares English predictions, tap corrections, swipe ranking, contact names, imported words, emoji, clipboard previews, 38M repairs and S1-mini instruction reuse on fixed examples. It includes the last dictation timings when available. Copied text, actual contact names and microphone audio are excluded. UI counts reset on process restart. Worker CPU time measures processor use. Measuring battery drain requires a separate power trace.
+
+## Reuse unchanged S1 libraries in CI
+
+On GitHub Actions, `prepare.sh` downloads a specific previously signed APK in parallel with the Rust build. The helper in `app/src/main/cpp/reuse_s1.py` checks the NDK revision, a digest of the S1 source tree and build inputs, and the pinned SHA-256 of the entire APK. It copies only six ARM64 S1 libraries, the Hexagon payload and their licenses. The native import checks still run. The model packs, typing library, Rust library, Android code, tests and APK signing run on each changed build.
+
+Local builds, cache misses and `HEX_S1_REBUILD=1` use the source build. After changing S1 inputs, first publish a source build. To refresh the pins, verify the new APK against the release feed and the existing signing certificate, then update the APK URL, SHA-256 and input digest together. Compute the input digest from a clean checkout of the source build with `cd android/app/src/main/cpp && python3 -B -c 'import reuse_s1 as s; print(s.fingerprint(s.CPP))'`.

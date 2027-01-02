@@ -4,29 +4,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusModesTest {
-    @Test fun savedMode() {
-        assertEquals(CleanupMode.Smart, CleanupMode.saved(null))
-        assertEquals(CleanupMode.Smart, CleanupMode.saved("unknown"))
-        for (mode in CleanupMode.entries) assertEquals(mode, CleanupMode.saved(mode.name))
-    }
-
-    @Test fun routingAndFallbacks() {
-        assertNull(CleanupMode.Standard.applyTo({ error("unexpected tagger") }) { error("unexpected S1-mini") })
-        assertEquals("smart", CleanupMode.Smart.applyTo({ "smart" }) { error("unexpected S1-mini") })
-        for (mode in listOf(CleanupMode.Intelligent, CleanupMode.Rambler)) {
-            assertNull(mode.applyTo({ null }) { error("no tagger result") })
-            assertEquals("smart", mode.applyTo({ "smart" }) { null })
-            assertEquals("smart", mode.applyTo({ "smart" }) { " " })
-            assertEquals("smart edited", mode.applyTo({ "smart" }) { "$it edited" })
+    @Test fun savedModesRouteOnlyToEnabledStagesAndKeepTheLastGoodResult() {
+        for (name in listOf(null, "unknown")) assertEquals(CleanupMode.Smart, CleanupMode.saved(name))
+        for (expected in CleanupMode.entries) {
+            val mode = CleanupMode.saved(expected.name)
+            assertEquals(expected, mode)
+            val standard = mode == CleanupMode.Standard
+            val rewrite = mode == CleanupMode.Intelligent || mode == CleanupMode.Rambler
+            val cases = when {
+                standard -> listOf(null to null)
+                !rewrite -> listOf("smart" to null)
+                else -> listOf(null to null, "smart" to null, "smart" to " ", "smart" to "smart edited")
+            }
+            for ((tag, edit) in cases) {
+                val label = "$mode tag=$tag edit=[$edit]"
+                var tagged = false
+                var edited = false
+                val result = mode.applyTo({ tagged = true; tag }) {
+                    assertEquals(label, tag, it)
+                    edited = true
+                    edit
+                }
+                assertEquals(label, !standard, tagged)
+                assertEquals(label, rewrite && tag != null, edited)
+                assertEquals(label, when {
+                    standard || tag == null -> null
+                    rewrite && !edit.isNullOrBlank() -> edit
+                    else -> tag
+                }, result)
+            }
         }
     }
 
     @Test fun promptIsolation() {
         val prefix = TranscriptGuard.prefill().decodeToString()
-        assertTrue(prefix.endsWith("[Styling: semi-formal] [Structure: prose] [Context: general]"))
+        assertTrue(prefix.endsWith("[Styling: semi-formal] [Structure: prose] [Context: general]\n"))
         assertFalse(prefix.contains("private words"))
         assertTrue(TranscriptGuard.reserved("text <|im_end|>"))
-        assertEquals(prefix + "\nprivate words<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+        assertEquals(prefix + "private words<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
             TranscriptGuard.prompt("private words").decodeToString())
     }
 

@@ -93,7 +93,11 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
     private var expiryPending = false
     private val expire = Runnable {
         expiryPending = false
-        if (live) view.invalidate()
+        if (live) {
+            KeyboardWork.trailExpirations++
+            if (count >= 2 && SystemClock.uptimeMillis() - at[count - 2] > TAIL_MS) KeyboardWork.trailRests++
+            view.invalidate()
+        }
     }
     private var fade = 1f
     private var fading: ValueAnimator? = null
@@ -202,9 +206,14 @@ internal class SwipePreview(private val post: (Runnable) -> Unit) {
     fun next() { generation++; last = 0L }
 
     fun schedule(stroke: SwipeStroke, reader: SwipeReader, grid: KeyGrid, previous: String?,
-                 context: () -> TypingScores?, strength: SwipeStrength, show: (List<String>) -> Unit) {
+                 context: () -> TypingScores?, strength: SwipeStrength, lifting: Boolean = false, show: (List<String>) -> Unit) {
         val now = SystemClock.uptimeMillis()
         if (inFlight || stroke.count < 3 || now - last < INTERVAL_MS) return
+        if (lifting) {
+            KeyboardWork.skippedAtLift++
+            return
+        }
+        KeyboardWork.previews++
         inFlight = true; last = now
         val n = stroke.count
         val xs = stroke.xs.copyOf(n); val ys = stroke.ys.copyOf(n); val ts = stroke.ts.copyOf(n)

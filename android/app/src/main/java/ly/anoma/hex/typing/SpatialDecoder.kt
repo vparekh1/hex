@@ -171,6 +171,8 @@ internal class SpatialDecoder(val model: TypingModel) {
         val depthLimit = end - from + edits + 2
         val context = model.neverSuggest.restrictedContext(previous)
         val own = lexicon === model
+        // Capture once. A worker may finish building the index while this search is running.
+        val tree = if (own) model.tapIndex else null
         val layers = Array(depthLimit + 1) { ArrayList<State>() }
         layers[0].add(State(0, lexicon.size, from, 0, 0.0))
         val found = HashMap<Int, Double>()
@@ -191,28 +193,40 @@ internal class SpatialDecoder(val model: TypingModel) {
             var i = 0
             while (i < layer.size) {
                 val s = layer[i++]
-                if (s.tap == end && lexicon.length(s.lo) == d && (!own || !model.neverSuggest.blocks(s.lo, swears, context)) &&
-                    s.cost < (found[s.lo] ?: Double.POSITIVE_INFINITY))
-                    found[s.lo] = s.cost
+                if (s.tap == end) {
+                    val word = tree?.word(s.lo) ?: if (lexicon.length(s.lo) == d) s.lo else -1
+                    if (word >= 0 && (!own || !model.neverSuggest.blocks(word, swears, context)) &&
+                        s.cost < (found[word] ?: Double.POSITIVE_INFINITY)) found[word] = s.cost
+                }
                 if (d == depthLimit) continue
                 fun push(c: Int, next: Int, e: Int, cost: Double) {
-                    val child = lexicon.child(s.lo, s.hi, d, c)
+                    val child = if (tree != null) tree.child(s.lo, c) else lexicon.child(s.lo, s.hi, d, c)
                     if (child != 0L) layers[d + 1].add(State((child ushr 32).toInt(), child.toInt(), next, e, cost))
                 }
                 val t = s.tap
                 if (t < end) for (c in taps[t].choices) push(c, t + 1, s.edits, s.cost + taps[t].cost[c])
                 if (d > 0 && model.apostrophe != 0) push(model.apostrophe, t, s.edits, s.cost)
                 if (s.edits >= edits) continue
-                for (c in 1..model.alphabet) if (c != model.apostrophe) push(c, t, s.edits + 1, s.cost + EDIT_COST)
+                if (tree == null) {
+                    for (c in 1..model.alphabet) if (c != model.apostrophe) push(c, t, s.edits + 1, s.cost + EDIT_COST)
+                } else {
+                    var remaining = tree.children(s.lo) and (1 shl model.apostrophe).inv()
+                    while (remaining != 0) {
+                        push(Integer.numberOfTrailingZeros(remaining), t, s.edits + 1, s.cost + EDIT_COST)
+                        remaining = remaining and (remaining - 1)
+                    }
+                }
                 if (t < end) layer.add(State(s.lo, s.hi, t + 1, s.edits + 1, s.cost + extraTap[t - from]))
                 if (t + 1 >= end || d + 2 > depthLimit) continue
                 val first = taps[t + 1]; val second = taps[t]
                 for (ai in 0 until minOf(3, first.choices.size)) {
-                    val a = first.choices[ai]; val r = lexicon.child(s.lo, s.hi, d, a)
+                    val a = first.choices[ai]
+                    val r = if (tree != null) tree.child(s.lo, a) else lexicon.child(s.lo, s.hi, d, a)
                     if (r == 0L) continue
                     for (bi in 0 until minOf(3, second.choices.size)) {
                         val b = second.choices[bi]; if (b == a) continue
-                        val child = lexicon.child((r ushr 32).toInt(), r.toInt(), d + 1, b)
+                        val next = (r ushr 32).toInt()
+                        val child = if (tree != null) tree.child(next, b) else lexicon.child(next, r.toInt(), d + 1, b)
                         if (child != 0L) layers[d+2].add(State((child ushr 32).toInt(), child.toInt(), t+2,
                             s.edits+1, s.cost + first.cost[a] + second.cost[b] + 5))
                     }

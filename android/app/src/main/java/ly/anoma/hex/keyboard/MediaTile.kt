@@ -29,7 +29,12 @@ internal class MediaTile(context: Context) : ImageView(context) {
         val now = isShown && getLocalVisibleRect(bounds)
         if (now != visible) {
             visible = now
-            (drawable as? AnimatedImageDrawable)?.let { if (now) it.start() else it.stop() }
+            (drawable as? AnimatedImageDrawable)?.let {
+                if (now) it.start() else {
+                    if (it.isRunning) KeyboardWork.pauses++
+                    it.stop()
+                }
+            }
         }
         if (now) {
             val load = pending

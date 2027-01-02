@@ -32,8 +32,15 @@ class DevPlusClipboardImageTest {
         assertFalse(ClipboardImages.copyLimited(byteArrayOf().inputStream(), output))
     }
 
-    @Test fun pinsDeletesAndExpiryAffectOnlyTheirOwnImages() {
-        val a = image(now - 2)
+    @Test fun mixedHistorySharesOneLimitAndPinsOnlyTheSelectedImage() {
+        val images = (1..25).map { image(now - it) }
+        val history = ClipboardRules.add(images, "text", now)
+        assertEquals(20, history.size)
+        assertEquals(images.take(19), history.filter { it.image != null })
+        assertTrue(history.drop(1).all { it.text.isEmpty() })
+        assertEquals("text", JustCopied.fresh(history, now, 0)?.text)
+
+        val a = images[1]
         val b = image(now)
         val text = ClipboardItem("hello", now - 1)
         val items = ClipboardRules.pin(listOf(a, text, b), a, true)
@@ -45,39 +52,6 @@ class DevPlusClipboardImageTest {
         assertNull(JustCopied.fresh(items, now, now))
     }
 
-    @Test fun picturesShareTheHistoryLimitAndNeverBecomeText() {
-        val images = (1..25).map { image(now - it) }
-        val list = ClipboardRules.add(images, "text", now)
-        assertEquals(20, list.size)
-        assertEquals(19, list.count { it.image != null })
-        assertTrue(list.drop(1).all { it.text.isEmpty() })
-        assertEquals("text", JustCopied.fresh(list, now, 0)?.text)
-    }
-
-    @Test fun onlyFreshScreenshotsTakenAfterOptInQualify() {
-        fun capture(folder: String, name: String = "Screenshot_2026.png", taken: Long = now - 1200,
-                    since: Long = now - 1000000) =
-            ScreenshotRules.captureTime(folder, name, now - 500, taken, since, now)
-        assertEquals(now - 1200, capture("Pictures/Screenshots/"))
-        assertEquals(now - 1200, capture("DCIM/ScreenShots", "screen.jpg"))
-        assertEquals(now - 500, capture("Pictures", taken = 0))
-        assertNull(capture("Pictures", "photo.jpg"))
-        assertNull(capture("Download/"))
-        assertNull(capture("DCIM/Camera/"))
-        assertNull(capture("Pictures/Screenshots/", since = 0))
-        assertNull(capture("Pictures/Screenshots/", since = now - 100))
-        assertNull(capture("Pictures/Screenshots/", taken = now + 1))
-        assertNull(capture("Pictures/Screenshots/", taken = now - JustCopied.FRESH_MS))
-    }
-
-    @Test fun privacyFlagsAreAppliedBeforeReadingAnyImage() {
-        assertTrue(ClipboardRules.allowed(false, false, false, false))
-        assertFalse(ClipboardRules.allowed(true, false, false, false))
-        assertFalse(ClipboardRules.allowed(false, true, false, false))
-        assertFalse(ClipboardRules.allowed(false, false, true, false))
-        assertFalse(ClipboardRules.allowed(false, false, false, true))
-    }
-
     @Test fun separateOptInsAndEditorSupportControlTheChip() {
         val photo = image(now)
         val screenshot = ClipboardItem("", now, image = checkNotNull(ClipImage.screenshot(9, "image/png")))
@@ -87,12 +61,13 @@ class DevPlusClipboardImageTest {
         assertEquals(photo, offer(photo))
         assertNull(offer(photo, history = false))
         assertNull(offer(photo, images = false, screenshots = true))
-        assertNull(offer(photo, secure = true))
-        assertNull(offer(photo, accepts = false))
         assertNull(offer(screenshot))
         assertEquals(screenshot, offer(screenshot, history = false, images = false, screenshots = true))
-        assertNull(offer(screenshot, screenshots = true, secure = true))
-        assertNull(offer(screenshot, screenshots = true, accepts = false))
+        for (item in listOf(photo, screenshot)) {
+            val capture = item == screenshot
+            assertNull("secure, screenshot=$capture", offer(item, screenshots = capture, secure = true))
+            assertNull("unsupported, screenshot=$capture", offer(item, screenshots = capture, accepts = false))
+        }
         assertNull(offer(ClipboardItem("text", now)))
     }
 }

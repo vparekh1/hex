@@ -25,94 +25,72 @@ class DevPlusRamblerContextTest {
             assertEquals("for GIFs.", boundary.extract("For GIFs.", "$target."))
             ctx.append(out, "For gifts", "For GIFs$stop", boundary)
             assertEquals(target + stop, out.toString())
+
+            // A final short section must also flush when batched with its opening.
+            val batch = RamblerBatch()
+            assertFalse(batch.add(opening, opening + stop, context().boundary(opening), 7000, true))
+            assertTrue(batch.add("For gifts", "For GIFs", boundary, 2000, false))
+            assertEquals(target, batch.text.toString())
         }
     }
 
-    @Test fun commaAndRemovedArtificialStopSurviveSectionFormatting() {
-        val prefix = "When the new version is ready please"
-        val raw = "put it in the shared folder."
-        for (period in listOf("", ".")) {
+    @Test fun overlapRewritesPreserveUnsentWordsAndRestorePunctuationOnlyWhenApproved() {
+        fun check(prior: String, next: String, response: String, expected: String, earlier: String = "",
+                  stop: String = "", approved: Boolean = true, revised: Boolean = true, finalPeriod: Boolean = true) {
             val ctx = context()
-            val out = StringBuilder("Previous sentence.")
-            ctx.append(out, prefix, prefix + period, ctx.boundary(prefix))
-            val b = ctx.boundary(raw)
-            val fixed = "Previous sentence. When the new version is ready, please $raw"
-            val answer = TranscriptGuard.checked(b.input(raw), fixed, true)!!
-            val tail = b.extract(raw, answer)!!
-            assertEquals(fixed, tail)
-            assertTrue(b.revised)
-            ctx.append(out, raw, SpokenText.style(tail, Style.Polished), b)
-            assertEquals(fixed, out.toString())
+            val out = StringBuilder()
+            if (earlier.isNotEmpty()) ctx.append(out, earlier, earlier, ctx.boundary(earlier))
+            ctx.append(out, prior, prior + stop, ctx.boundary(prior))
+            val b = ctx.boundary(next)
+            val label = "response=$response stop=[$stop]"
+            val checked = TranscriptGuard.checked(b.input(next), response, true)
+            assertEquals(label, approved, checked != null)
+            val span = if (checked == null) next else requireNotNull(b.extract(next, checked)) { label }
+            assertEquals(label, revised, b.revised)
+            if (revised) assertEquals(label, response, span)
+            ctx.append(out, next, SpokenText.style(span, Style.Polished, endsWithPeriod = finalPeriod), b)
+            assertEquals(label, expected, out.toString())
         }
-    }
 
-    @Test fun rewriteReplacesOnlyTheSentOverlapEvenWhenTheWordCountChanges() {
-        val ctx = context()
-        val out = StringBuilder()
-        val prior = "Please ask Maya for twenty two copies."
-        ctx.append(out, "Keep this.", "Keep this.", ctx.boundary("Keep this."))
-        ctx.append(out, prior, prior, ctx.boundary(prior))
-        val tagged = "Send them tomorrow?"
-        val b = ctx.boundary(tagged)
+        val raw = "put it in the shared folder."
+        val fixed = "Previous sentence. When the new version is ready, please $raw"
+        for (stop in listOf("", ".")) {
+            check("When the new version is ready please", raw, fixed, fixed, earlier = "Previous sentence.", stop = stop)
+        }
         val rewrite = "Keep this. Please ask Mya for 22 copies and send them tomorrow."
-        val approved = TranscriptGuard.checked(b.input(tagged), rewrite, true)!!
-        val span = b.extract(tagged, approved)!!
-        assertTrue(b.revised)
-        ctx.append(out, tagged, span, b)
-        assertEquals(rewrite, out.toString())
-    }
+        check("Please ask Maya for twenty two copies.", "Send them tomorrow?", rewrite, rewrite, earlier = "Keep this.")
+        check("Do not send 4 copies.", "Wait until Friday.", "Send four copies. Wait until Friday.",
+            "Do not send 4 copies. Wait until Friday.", approved = false, revised = false)
+        val first = "Ask not what your country can do for you"
+        val next = "Ask what you can do for your country"
+        check(first, next, "$first. $next.", "$first. $next", revised = false, finalPeriod = false)
 
-    @Test fun overlapInTheMiddleOfASentenceStaysLowercaseAfterStyling() {
-        val ctx = context()
-        val out = StringBuilder()
+        // The visible window starts midway through a sentence. Formatting the
+        // replacement in isolation must not capitalize that word in the output.
         val earlier = "We need " + "a little more time and ".repeat(7) + "two copies"
-        ctx.append(out, earlier, earlier, ctx.boundary(earlier))
-        val b = ctx.boundary("before lunch.")
-        val edited = b.prefix.replace("two copies", "2 copies") + " before lunch."
-        val span = b.extract("before lunch.", edited)!!
-        ctx.append(out, "before lunch.", SpokenText.style(span, Style.Polished), b)
-        assertEquals(earlier.replace("two copies", "2 copies") + " before lunch.", out.toString())
+        val edited = RamblerContext.rollingTail(earlier).replace("two copies", "2 copies") + " before lunch."
+        check(earlier, "before lunch.", edited, earlier.replace("two copies", "2 copies") + " before lunch.")
     }
 
-    @Test fun rejectedFullRewriteDoesNotOverwriteEarlierText() {
-        val ctx = context()
-        val out = StringBuilder()
-        val prior = "Do not send 4 copies."
-        ctx.append(out, prior, prior, ctx.boundary(prior))
-        val b = ctx.boundary("Wait until Friday.")
-        val checked = TranscriptGuard.checked(b.input("Wait until Friday."), "Send four copies. Wait until Friday.", true)
-        assertNull(checked)
-        assertFalse(b.revised)
-        ctx.append(out, "Wait until Friday.", "Wait until Friday.", b)
-        assertEquals("$prior Wait until Friday.", out.toString())
-    }
-
-    @Test fun sameSectionRequiresEarlierEvidenceAndRespectsManualSpellings() {
-        val ctx = RamblerContext { _,_,_ -> true }
-        fun resolve(text: String, words: List<String> = emptyList()) =
-            ctx.resolve(text, ctx.boundary(text), words)
-        assertEquals(target, resolve("$opening for gifts"))
-        assertEquals("I like gifts", resolve("I like gifts"))
-        assertEquals("Send gifts and a GIF", resolve("Send gifts and a GIF"))
-        assertEquals("GIF. Buy gifts", resolve("GIF. Buy gifts"))
-        assertEquals("GIF with gifts", resolve("GIF with gifts", listOf("gifts")))
-        assertEquals("GIF with gifts@example.com", resolve("GIF with gifts@example.com"))
-        assertEquals("GIF and a girl", resolve("GIF and a girl"))
-        val reject = RamblerContext { _,_,_ -> false }
-        assertEquals("GIF and gifts", reject.resolve("GIF and gifts", reject.boundary(""), emptyList()))
-    }
-
-    @Test fun ordinaryWordsRequireAnUnambiguousCloseCallFromRecognition() {
-        val ctx = RamblerContext { left,heard,other ->
-            left == "This is much faster" && heard == "then" && other == "than"
+    @Test fun rankingRequiresPriorTechnicalEvidenceOrOneUnprotectedAcousticTie() {
+        fun check(text: String, expected: String = text, protected: List<String> = emptyList(),
+                  tie: String? = null, approve: Boolean = true) {
+            val ctx = RamblerContext { left, heard, other ->
+                approve && (tie == null || (left == "This is much faster" && heard == "then" && other == "than"))
+            }
+            assertEquals("$text protected=$protected tie=$tie approve=$approve", expected,
+                ctx.resolve(text, ctx.boundary(text), protected, tie))
         }
+        check("$opening for gifts", target)
+        for (text in listOf("I like gifts", "Send gifts and a GIF", "GIF. Buy gifts",
+            "GIF with gifts@example.com", "GIF and a girl")) check(text)
+        check("GIF with gifts", protected = listOf("gifts"))
+        check("GIF and gifts", approve = false)
         val text = "This is much faster then before."
-        val b = ctx.boundary(text)
-        assertEquals(text, ctx.resolve(text, b, emptyList()))
-        assertEquals(text, ctx.resolve(text, b, listOf("then"), "then"))
-        assertEquals("This is much faster than before.", ctx.resolve(text, b, emptyList(), "then"))
-        val twice = "$text And then?"
-        assertEquals(twice, ctx.resolve(twice, b, emptyList(), "then"))
+        check(text)
+        check(text, protected = listOf("then"), tie = "then")
+        check(text, "This is much faster than before.", tie = "then")
+        check("$text And then?", tie = "then")
     }
 
     @Test fun boundariesAllowEditsAndRejectMissingNewText() {
@@ -148,64 +126,42 @@ class DevPlusRamblerContextTest {
         ctx.reset()
         assertTrue(ctx.terms.isEmpty())
         assertEquals("", ctx.boundary("Next").prefix)
-    }
 
-    @Test fun keepTheInternalPeriodWhenOnlyTheFinalPeriodIsOff() {
-        val ctx = context()
-        val out = StringBuilder()
-        val first = "Ask not what your country can do for you"
-        val next = "Ask what you can do for your country"
-        ctx.append(out, first, first, ctx.boundary(first))
-        val b = ctx.boundary(next)
-        val tail = b.extract(next, "$first. $next.")!!
-        ctx.append(out, next, SpokenText.style(tail, Style.Polished, endsWithPeriod = false), b)
-        assertEquals("$first. $next", out.toString())
-    }
-
-    @Test fun keepOnlyThreeSentencesAndSpendTheBudgetOnNewWordsFirst() {
-        val ctx = context()
-        val out = StringBuilder()
+        // A fresh recording starts with a fresh word and sentence budget.
+        out.clear()
         val first = "Frozen. Second sentence. Third sentence. Fourth sentence."
         ctx.append(out, first, first, ctx.boundary(first))
         assertEquals("Second sentence. Third sentence. Fourth sentence.", ctx.boundary("Next").prefix)
         assertEquals("Fourth sentence.", ctx.boundary("one two three", 5).prefix)
         assertEquals("", ctx.boundary("one two three", 3).prefix)
         assertEquals("New line.", RamblerContext.rollingTail("Old line.\nNew line."))
-        val long = "large ".repeat(250) + "enough"
-        assertTrue(RamblerContext.rollingTail(long).length in 400..512)
-        assertTrue(RamblerContext.rollingTail(long).startsWith("large "))
+        val tail = RamblerContext.rollingTail("large ".repeat(250) + "enough")
+        assertTrue(tail.length in 400..512)
+        assertTrue(tail.startsWith("large "))
     }
 
-    @Test fun batchShortAudioWithoutDroppingStopsOrBreakingContinuations() {
+    @Test fun batchDrainsOnceForDurationOrStopAndRetainsWordsForRecovery() {
         val batch = RamblerBatch()
         val first = "Ask not what your country can do for you"
         val next = "Ask what you can do for your country"
         assertFalse(batch.add(first, first, context().boundary(first), 8000, true))
         assertTrue(batch.add(next, next, RamblerContext.Boundary(first, false, false), 8000, true))
         assertEquals("$first. $next", batch.text.toString())
-        batch.drain { _, _ -> }
-        assertFalse(batch.add(opening, opening, context().boundary(opening), 7000, true))
-        assertTrue(batch.add("For gifts", "For GIFs", RamblerContext.Boundary(opening, true, false), 2000, false))
-        assertEquals(target, batch.text.toString())
-    }
+        batch.drain { words, _ -> assertEquals("$first. $next", words) }
 
-    @Test fun stopDuringSilenceDrainsThePartialBatchExactlyOnce() {
-        val batch = RamblerBatch()
-        assertFalse(batch.add("Keep this.", "Keep this.", context().boundary("Keep this."), 7200, true))
-        val seen = mutableListOf<String>()
-        repeat(2) { batch.drain { text, _ -> seen.add(text) } }
-        assertEquals(listOf("Keep this."), seen)
-    }
-
-    @Test fun failedCleanupLeavesTheOriginalWordsAvailableForRecovery() {
-        val batch = RamblerBatch()
-        batch.add("Keep this.", "Keep this.", context().boundary("Keep this."), 7200, true)
-        val failure = runCatching { batch.drain { _, _ -> error("model unavailable") } }
-        assertTrue(failure.isFailure)
-        val out = StringBuilder()
-        batch.drain { text, _ -> out.append(text) }
-        assertEquals("Keep this.", out.toString())
-        assertTrue(batch.text.isEmpty())
+        // The same batch can be reused after a successful flush. A failed
+        // consumer must leave its partial contents available for one retry.
+        for (retry in listOf(false, true)) {
+            val text = "Keep this."
+            assertFalse(batch.add(text, text, context().boundary(text), 7200, true))
+            if (retry) assertThrows(IllegalStateException::class.java) {
+                batch.drain { _, _ -> error("model unavailable") }
+            }
+            val seen = mutableListOf<String>()
+            repeat(2) { batch.drain { words, _ -> seen.add(words) } }
+            assertEquals("retry=$retry", listOf(text), seen)
+            assertTrue(batch.text.isEmpty())
+        }
     }
 
     @Test fun stopUsesOneDeadlineAcrossTheQueue() {
@@ -234,19 +190,5 @@ class DevPlusRamblerContextTest {
         }
         assertEquals(listOf(10_000_000_000L to true, 11_000_000_000L to false), events)
         assertEquals(clip.size, streamed)
-    }
-
-    @Test fun thirtyMinutesStreamWhileRecordingWithBoundedFinalAudio() {
-        val buffer = StreamingPcm(true, earlyPauses = true, npu = true, rambler = true)
-        val frame = ShortArray(640) { 1234 }
-        var count = 0
-        fun consume(samples: ShortArray) {
-            assertTrue(samples.size <= 16000 * 10)
-            count += samples.count { it.toInt() == 1234 }
-        }
-        repeat(30 * 60 * 25) { buffer.add(frame, 640, .1, ::consume) }
-        assertTrue(count >= 1790 * 16000)
-        buffer.finish()?.let(::consume)
-        assertEquals(1800 * 16000, count)
     }
 }

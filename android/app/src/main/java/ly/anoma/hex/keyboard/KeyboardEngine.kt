@@ -23,6 +23,7 @@ import ly.anoma.hex.typing.KeyGrid
 import ly.anoma.hex.typing.KeyPoint
 import ly.anoma.hex.typing.LearnedWords
 import ly.anoma.hex.typing.PendingKeep
+import ly.anoma.hex.typing.EnglishTapIndex
 import ly.anoma.hex.typing.EnglishRepair
 import ly.anoma.hex.typing.TypingJournal
 import ly.anoma.hex.typing.nextWords
@@ -492,7 +493,14 @@ internal class KeyboardEngine(
     fun personalWordsChanged() { for (decoder in models.values) loadPersonal(decoder) }
     private fun loadPersonal(decoder: SpatialDecoder) {
         val read = readPersonal ?: return
-        background.execute { decoder.personal = read(decoder.model) }
+        background.execute {
+            val model = decoder.model
+            decoder.personal = read(model)
+            if (model.language == "en" && model.tapIndex == null) {
+                // Keep the mapped search available during construction and on low memory.
+                try { model.tapIndex = EnglishTapIndex.build(model) } catch (_: OutOfMemoryError) { }
+            }
+        }
     }
 
     // The caps mode the field last answered, for this cursor, this mask and this edit: a space asks for the next words it
@@ -1664,10 +1672,15 @@ internal class KeyboardEngine(
         val previous = TypingWord.previousWord(if (SwipeText.needsSpace(b)) "$b " else b).takeIf { it.isNotEmpty() }
         // A separate reader keeps contact candidates out of ordinary swipes,
         // tap corrections, other fields and asynchronous previews of later gestures.
-        val names = contactNames(b)
+        val snapshot = allowedContacts()
+        val names = snapshot?.forText(b).orEmpty()
         val history = w.learned(b)
-        val reader = if (names.isEmpty() && history.isEmpty()) w.decoder.swipe else SwipeReader(w.decoder, names, history)
-        reader.prepare(feedback.suggestSwearWords, previous)
+        val swears = feedback.suggestSwearWords
+        val reader = when {
+            history.isNotEmpty() -> SwipeReader(w.decoder, names, history).apply { prepare(swears, previous) }
+            snapshot != null && names.isNotEmpty() -> snapshot.reader(w.decoder, names, previous, swears)
+            else -> w.decoder.swipe.apply { prepare(swears, previous) }
+        }
         return SwipeContext(reader, previous, feedback.swipeStrength) { contextModel()?.lookup(b) }
     }
 
@@ -1676,7 +1689,7 @@ internal class KeyboardEngine(
         if (!swiping) return
         val b = before()
         val first = retries.reordered(readings, b).firstOrNull() ?: return
-        showStrip(listOf(Suggestion(smartWord(swipeCased(first, swipeCapital(b, SwipeText.needsSpace(b)))),
+        showStrip(listOf(Suggestion(smartWord(swipeCased(first, swipeCapital(b, SwipeText.needsSpace(b)), b)),
             Suggestion.Kind.Word)))
     }
 
@@ -1724,10 +1737,12 @@ internal class KeyboardEngine(
         return mask != InputType.TYPE_TEXT_FLAG_CAP_SENTENCES || TypingWord.startsSentence("$before ")
     }
 
-    private fun contactNames(before: String): Map<String, String> {
-        if (word?.decoder?.model?.language != "en" || !feedback.swipeContacts || contextModel() == null) return emptyMap()
-        return contacts()?.forText(before).orEmpty()
+    private fun allowedContacts(): SwipeContacts? {
+        if (word?.decoder?.model?.language != "en" || !feedback.swipeContacts || contextModel() == null) return null
+        return contacts()
     }
+
+    private fun contactNames(before: String) = allowedContacts()?.forText(before).orEmpty()
 
     /** A reading as it goes in: all capitals with caps lock, a capital first letter with [capital] unless it has
      * internal capitals ("iPhone", "ChatGPT"), else as the word list writes it mid-sentence. */

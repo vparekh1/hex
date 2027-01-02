@@ -13,12 +13,15 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class DevPlusContextTest {
-    private val model = TypingModel.file(File("src/main/assets/typing/en.hextm"), "en")
-    private val decoder = SpatialDecoder(model)
-    private val assets = File("src/debug/assets/typing-lm")
-    private val grid = KeyGrid(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").flatMapIndexed { row, letters ->
-        letters.mapIndexed { i, c -> c to KeyPoint(40.0 * i + 20.0 * row, 56.0 * row) }
-    }.toMap(), 40.0, 56.0)
+    private companion object {
+        val model by lazy { TypingModel.file(File("src/main/assets/typing/en.hextm"), "en") }
+        val assets = File("src/debug/assets/typing-lm")
+        val tokens by lazy { File(assets, "tokens.bin").inputStream().use { TypingTokens(it) } }
+        val grid = KeyGrid(listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").flatMapIndexed { row, letters ->
+            letters.mapIndexed { i, c -> c to KeyPoint(40.0 * i + 20.0 * row, 56.0 * row) }
+        }.toMap(), 40.0, 56.0)
+    }
+    private val decoder by lazy { SpatialDecoder(model) }
 
     private fun rail(offset: Double, scores: TypingScores?): String? {
         val taps = "rail".map {
@@ -28,76 +31,46 @@ class DevPlusContextTest {
         return decoder.decide("rail", taps, model.context("its"), false, context = scores).replace
     }
 
-    private fun tap(before: String, text: String) = TypingWord(decoder, spatial = true).also { word ->
+    private fun tap(before: String, text: String, firstOffset: Double = 0.0) = TypingWord(decoder, spatial = true).also { word ->
         word.reset(before)
-        for (letter in text) {
+        for ((index, letter) in text.withIndex()) {
             val point = grid.centres.getValue(letter)
-            word.letter(letter.toString(), point.x, point.y, grid)
+            word.letter(letter.toString(), point.x + if (index == 0) firstOffset else 0.0, point.y, grid)
         }
     }
 
-    @Test fun tapStripCanSuggestALosingReadingWithoutChangingSpaceOrNextWords() {
-        val word = tap("The dog wagged its ", "rail")
-        val next = word.predictions("The dog wagged its rail ")
-        assertNull(word.replacement())
-        val scores = TypingScores { spelling, _ -> if (spelling == "tail") 1.0 else 12.0 }
-        val slots = word.strip(ranking = scores)
-        assertEquals(3, slots.map { it.text.lowercase() }.distinct().size)
-        assertEquals(Suggestion("tail", Suggestion.Kind.Word), Suggestion.place(slots)[1])
-        assertTrue(slots.none { it.kind == Suggestion.Kind.Next })
-        assertNull(word.replacement())
-        assertEquals(next, word.predictions("The dog wagged its rail "))
+    @Test fun stripRankingOffersAlternativesButKeepsTheSpaceDecision() {
+        for ((typed, expected) in listOf("rail" to Suggestion("tail", Suggestion.Kind.Word),
+            "jrllo" to Suggestion("hello", Suggestion.Kind.Fix))) {
+            val word = tap(if (typed == "rail") "The dog wagged its " else "", typed)
+            val next = word.predictions("The dog wagged its rail ")
+            val fix = expected.text.takeIf { expected.kind == Suggestion.Kind.Fix }
+            assertEquals(typed, fix, word.replacement())
+            val scores = TypingScores { spelling, _ ->
+                if (fix != null) { if (spelling == fix) 15.0 else 1.0 }
+                else if (spelling == "tail") 1.0 else 12.0
+            }
+            val slots = word.strip(ranking = scores)
+            assertEquals(typed, expected, Suggestion.place(slots)[1])
+            if (fix == null) {
+                assertEquals(3, slots.map { it.text.lowercase() }.distinct().size)
+                assertTrue(slots.none { it.kind == Suggestion.Kind.Next })
+                assertNull(word.replacement())
+                assertEquals(next, word.predictions("The dog wagged its rail "))
+            } else assertEquals(fix, word.finish()?.replacement)
+        }
     }
 
-    @Test fun tapStripKeepsActualFixEvenWhenAnotherReadingScoresHigher() {
-        val word = tap("", "jrllo")
-        val scores = TypingScores { spelling, _ -> if (spelling == "hello") 15.0 else 1.0 }
-        val slots = word.strip(ranking = scores)
-        assertEquals(Suggestion("hello", Suggestion.Kind.Fix), Suggestion.place(slots)[1])
-        assertEquals("hello", word.finish()?.replacement)
-    }
-
-    @Test fun swipeAlternativesAreDistinctAndKeepPersonalReadings() {
-        val scores = TypingScores { word, _ -> when (word) {
-            "really" -> 1.0
-            "ready" -> 2.0
-            "rally" -> 3.0
-            else -> null
-        } }
-        val pool = listOf("rally", "Tammy", "ready", "really", "Really")
-        assertEquals(listOf("really", "ready", "rally"),
-            NeuralRanking.alternatives(scores, model, pool) { false })
-        assertEquals(listOf("really", "Tammy", "ready"),
-            NeuralRanking.alternatives(scores, model, pool) { it == "Tammy" })
-    }
-
-    @Test fun firstWordScoresAreOnlyUsedByTheStrip() {
-        val context = NeuralContext { NeuralContext.Predictor { TypingScores { _, _ -> 2.0 } } }
-        try {
-            context.forLanguage("en").prefetch("previous line\n", alternatives = true)
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (context.lookup("", alternatives = true) == null && System.nanoTime() < deadline) Thread.sleep(5)
-            assertNotNull(context.lookup("", alternatives = true))
-            assertNull(context.lookup(""))
-            context.clear()
-            assertNull(context.lookup("", alternatives = true))
-        } finally { context.close() }
-    }
-
-    @Test fun onlyAndroidDictionaryWordsHaveARemovalAction() {
+    @Test fun androidRemovalRestoresCorrectionWithoutExposingOtherWords() {
         val typo = DictionaryEntry(17L, "Jrllo", "en_US")
         val apostrophe = DictionaryEntry(42L, "O'Neil", null)
-        val personal = PersonalWords(model, listOf("Jrllo", "O'Neil", "Zorbex"),
+        val personal = PersonalWords(model, listOf("jrllo", "O'Neil", "Zorbex"),
             mapOf("brb" to "be right back"), mapOf("jrllo" to typo, "o'neil" to apostrophe))
         assertEquals(typo, personal.removable("JRLLO"))
         assertEquals(apostrophe, personal.removable("O’Neil"))
         for (other in listOf("jrll", "jrllo!", "Zorbex", "hello", "brb", "be right back"))
-            assertNull(personal.removable(other))
-    }
-
-    @Test fun savedTypoStaysReachableAndRemovalAllowsCorrectionAgain() {
-        decoder.personal = PersonalWords(model, listOf("jrllo"), emptyMap(),
-            mapOf("jrllo" to DictionaryEntry(42L, "jrllo", "en")))
+            assertNull(other, personal.removable(other))
+        decoder.personal = personal
         val word = tap("Say ", "jrllo")
         val scores = TypingScores { _, _ -> 3.0 }
         val slots = word.strip(ranking = scores)
@@ -107,28 +80,20 @@ class DevPlusContextTest {
         assertEquals("hello", word.replacement())
     }
 
-    @Test fun realWordNeedsBothTouchAndContext() {
+    @Test fun realWordNeedsBothTouchAndContextEvenWhenScoresArriveAfterTheStrip() {
         val scores = TypingScores { word, _ -> when (word) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
         assertNull(rail(19.0, null))
         assertNull(rail(0.0, scores))
         assertEquals("tail", rail(19.0, scores))
         assertNull(rail(19.0, TypingScores { word, _ -> if (word == "tail") 3.0 else 5.9 }))
+        val word = tap("The dog wagged its ", "rail", firstOffset = 19.0)
+        var row: TypingScores? = null
+        word.contextScores = { before -> row?.takeIf { before == "The dog wagged its " } }
+        word.suggestions()
+        row = scores
+        assertEquals("tail", word.finish()?.replacement)
         decoder.personal = PersonalWords(model, listOf("rail"), emptyMap())
         assertNull(rail(19.0, scores))
-    }
-
-    @Test fun lateScoreReachesSpaceAfterTheStripHasReadTheTaps() {
-        val word = TypingWord(decoder, spatial = true)
-        var row: TypingScores? = null
-        word.reset("The dog wagged its ")
-        word.contextScores = { before -> row?.takeIf { before == "The dog wagged its " } }
-        for (c in "rail") {
-            val p = grid.centres.getValue(c)
-            word.letter(c.toString(), p.x + if (c == 'r') 19.0 else 0.0, p.y, grid)
-        }
-        word.suggestions()
-        row = TypingScores { text, _ -> when (text) { "tail" -> 3.0; "rail" -> 13.0; else -> null } }
-        assertEquals("tail", word.finish()?.replacement)
     }
 
     @Test fun misspellingRetainsTheBestDictionaryReadingAsAnAnchor() {
@@ -139,34 +104,35 @@ class DevPlusContextTest {
         assertTrue(options[1].cost < options[0].cost)
     }
 
-    @Test fun swipeBoostIsBoundedAndRespectsOwnWords() {
-        val scores = TypingScores { word, _ -> if (word == "there") 0.01 else 17.0 }
-        fun swipe(gap: Double) = decoder.swipe.ranked(listOf(SwipeDecoder.Candidate("their", 1.0),
-            SwipeDecoder.Candidate("there", 1.0 + gap)), "over", scores).first()
-        assertEquals("there", swipe(0.1))
-        assertEquals("their", swipe(6.0))
-        decoder.personal = PersonalWords(model, listOf("their"), emptyMap())
-        assertEquals("their", swipe(0.1))
-    }
-
-    @Test fun strongContextCanRescueACloseSwipeAgainstAnUnscoredRareWord() {
-        val scores = TypingScores { word, _ -> if (word == "really") 3.73 else null }
-        fun top(gap: Double, row: TypingScores?, level: SwipeStrength = SwipeStrength.Balanced) = decoder.swipe.ranked(listOf(
-            SwipeDecoder.Candidate("tammy", 18.76), SwipeDecoder.Candidate("really", 18.76 + gap)
-        ), "not", row, level).first()
-        assertEquals("tammy", top(5.01, null))
-        assertEquals("really", top(5.01, scores))
-        for (level in SwipeStrength.entries) {
-            assertEquals("really", top(5.01, scores, level))
-            assertEquals("tammy", top(10.0, scores, level))
+    @Test fun swipeContextRespectsStrengthGeometryAndPersonalWords() {
+        for ((leader, rival) in listOf("their" to "there", "tammy" to "really")) {
+            val rare = leader == "tammy"
+            val cost = if (rare) 18.76 else 1.0
+            val scores = TypingScores { word, _ -> when {
+                word == rival -> if (rare) 3.73 else 0.01
+                rare -> null
+                else -> 17.0
+            } }
+            fun top(gap: Double, level: SwipeStrength = SwipeStrength.Balanced, row: TypingScores? = scores) =
+                decoder.swipe.ranked(listOf(SwipeDecoder.Candidate(leader, cost), SwipeDecoder.Candidate(rival, cost + gap)),
+                    if (rare) "not" else "over", row, level).first()
+            val close = if (rare) 5.01 else 0.1
+            assertEquals(rival, top(close))
+            assertEquals(leader, top(if (rare) 10.0 else 6.0))
+            if (rare) {
+                assertEquals(leader, top(close, row = null))
+                assertEquals(leader, top(close, row = TypingScores { _, _ -> null }))
+                for ((strength, lastWin, firstLoss) in listOf(
+                    Triple(SwipeStrength.Light, close, 6.0), Triple(SwipeStrength.Balanced, 6.0, 7.5),
+                    Triple(SwipeStrength.Strong, 7.5, 10.0))) {
+                    for (gap in setOf(close, lastWin, firstLoss, 10.0))
+                        assertEquals("$strength gap $gap", if (gap <= lastWin) rival else leader, top(gap, strength))
+                }
+            }
+            decoder.personal = PersonalWords(model, listOf(leader), emptyMap())
+            assertEquals(leader, top(close))
+            decoder.personal = null
         }
-        assertEquals("tammy", top(6.0, scores, SwipeStrength.Light))
-        assertEquals("really", top(6.0, scores, SwipeStrength.Balanced))
-        assertEquals("tammy", top(7.5, scores, SwipeStrength.Balanced))
-        assertEquals("really", top(7.5, scores, SwipeStrength.Strong))
-        assertEquals("tammy", top(5.01, TypingScores { _, _ -> null }))
-        decoder.personal = PersonalWords(model, listOf("tammy"), emptyMap())
-        assertEquals("tammy", top(5.01, scores))
     }
 
     @Test fun contactCandidatesAreLimitedToPersonContextsAndKeepSpelling() {
@@ -194,6 +160,19 @@ class DevPlusContextTest {
         assertEquals("Tammy", read("tamy", reader).first())
         assertEquals("Mavika", read("mavika", reader).first())
         assertFalse(read("mavika", decoder.swipe).contains("Mavika"))
+
+        // A contact spelling stays reachable when neural alternatives are deduplicated.
+        val scores = TypingScores { word, _ -> when (word) {
+            "really" -> 1.0
+            "ready" -> 2.0
+            "rally" -> 3.0
+            else -> null
+        } }
+        val pool = listOf("rally", "Tammy", "ready", "really", "Really")
+        assertEquals(listOf("really", "ready", "rally"),
+            NeuralRanking.alternatives(scores, model, pool) { false })
+        assertEquals(listOf("really", "Tammy", "ready"),
+            NeuralRanking.alternatives(scores, model, pool) { names[it.lowercase()] == it })
     }
 
     @Test fun acceptsOnlyOrdinaryProse() {
@@ -238,7 +217,7 @@ class DevPlusContextTest {
         } finally { release.countDown(); context.close() }
     }
 
-    @Test fun findX9UltraUsesTheMeasuredWinnerForEachWorkload() {
+    @Test fun eliteFastPathRequiresEligibleHardwareLanguageAndWorkload() {
         val profile = EnglishProfile(TypingBenchmark.wins(3.6, 4.2), TypingBenchmark.wins(14.0, 10.7))
         assertEquals(EnglishProfile(), profile)
         assertFalse(profile.parallel(1))
@@ -247,27 +226,11 @@ class DevPlusContextTest {
         assertTrue(profile.parallel(32))
         assertFalse(TypingBenchmark.wins(3.6, 3.5))
         assertTrue(TypingBenchmark.wins(3.6, 2.9))
-    }
-
-    @Test fun onlyEnglishOnEliteGenFiveUsesTheFastPath() {
         assertTrue(TypingNetwork.supportsElite("en", "SM8850-AC"))
         assertTrue(TypingNetwork.supportsElite("en", "Snapdragon 8 Elite Gen 5"))
         assertFalse(TypingNetwork.supportsElite("en", "SM8750"))
         assertFalse(TypingNetwork.supportsElite("fr", "SM8850"))
         assertFalse(TypingNetwork.supportsElite("en", "unknown"))
-    }
-
-    @Test fun layoutChangeDropsReadyScores() {
-        val context = NeuralContext { language ->
-            NeuralContext.Predictor { TypingScores { _, _ -> if (language == "en") 1.0 else 2.0 } }
-        }
-        try {
-            context.forLanguage("en").prefetch("same")
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            while (context.lookup("same") == null && System.nanoTime() < deadline) Thread.sleep(5)
-            assertEquals(1.0, context.lookup("same")?.cost("test", 0.0))
-            assertNull(context.forLanguage("fr").lookup("same"))
-        } finally { context.close() }
     }
 
     @Test fun liveReadsOnlySpatialEnglishAndProtectsPersonalWords() {
@@ -299,21 +262,32 @@ class DevPlusContextTest {
         }))
     }
 
-    @Test fun boundaryObserverDoesNotRunAnotherPredictionForACacheHit() {
+    @Test fun boundaryCacheServesObserversOnceAndIsScopedToLineAndLayout() {
         val count = AtomicInteger()
-        val done = CountDownLatch(2)
         val context = NeuralContext { NeuralContext.Predictor {
             count.incrementAndGet()
-            TypingScores { _, _ -> 3.0 }
+            TypingScores { _, _ -> 1.0 }
         } }.forLanguage("en")
         try {
+            context.prefetch("previous line\n", alternatives = true)
+            val first = CountDownLatch(1)
+            context.atBoundary("") { _, _ -> first.countDown() }
+            assertTrue(first.await(3, TimeUnit.SECONDS))
+            assertNotNull(context.lookup("", alternatives = true))
+            assertNull(context.lookup(""))
+            context.clear()
+            assertNull(context.lookup("", alternatives = true))
+
+            val done = CountDownLatch(2)
             context.prefetch("Hello ")
             context.atBoundary("Hello ") { _, _ ->
                 done.countDown()
                 context.atBoundary("Hello ") { _, _ -> done.countDown() }
             }
             assertTrue(done.await(3, TimeUnit.SECONDS))
-            assertEquals(1, count.get())
+            assertEquals(2, count.get())
+            assertEquals(1.0, context.lookup("Hello")?.cost("test", 0.0))
+            assertNull(context.forLanguage("fr").lookup("Hello"))
         } finally { context.close() }
     }
 
@@ -344,56 +318,41 @@ class DevPlusContextTest {
         assertNull(context.prepareSpeech())
     }
 
-    @Test fun failedWarmupLeavesTypingAvailable() {
-        val loads = AtomicInteger()
-        val context = NeuralContext {
-            if (loads.incrementAndGet() == 1) throw UnsatisfiedLinkError("test")
-            NeuralContext.Predictor { TypingScores { _, _ -> 2.0 } }
-        }.forLanguage("en")
-        try {
-            val first = checkNotNull(context.prepareSpeech())
-            val failure = runCatching { first.get(3, TimeUnit.SECONDS) }.exceptionOrNull()
-            assertTrue(failure?.cause is UnsatisfiedLinkError)
-            context.prefetch("Hello")
-            checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
-            assertNotNull(context.lookup("Hello"))
-            assertEquals(2, loads.get())
-        } finally { context.close() }
-    }
-
-    @Test fun speechReusesEnglishTypingWithoutChangingItsRowOrLayout() {
+    @Test fun speechWarmupReusesEnglishAndPreservesTypingAcrossLoadFailureAndLayoutChange() {
         val loads = mutableListOf<String>()
         val context = NeuralContext { language ->
             loads.add(language)
+            if (loads.size == 1) throw UnsatisfiedLinkError("test")
             NeuralContext.Predictor { TypingScores { _, _ -> 1.0 } }
-        }
+        }.forLanguage("en")
         try {
+            fun prepare() = checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+            val failure = runCatching { prepare() }.exceptionOrNull()
+            assertTrue(failure?.cause is UnsatisfiedLinkError)
             for (language in listOf("en", "fr")) {
                 context.forLanguage(language).prefetch("Hello")
-                checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
+                prepare()
                 val row = checkNotNull(context.lookup("Hello"))
-                checkNotNull(context.prepareSpeech()).get(3, TimeUnit.SECONDS)
-                assertSame(row, context.forLanguage(language).lookup("Hello"))
+                prepare()
+                assertSame(language, row, context.forLanguage(language).lookup("Hello"))
             }
-            assertEquals(listOf("en", "fr", "en"), loads)
+            assertEquals(listOf("en", "en", "fr", "en"), loads)
         } finally { context.close() }
     }
 
     @Test fun releasedTokenizer() {
         assumeTrue(assets.isDirectory)
-        val tokenizer = TypingTokens(File(assets, "tokens.bin").inputStream())
-        assertArrayEquals(intArrayOf(0, 44, 2618, 328, 1010), tokenizer.encode("I want to go"))
-        assertArrayEquals(tokenizer.encode("I'm café"), tokenizer.encode("I’m cafe\u0301"))
-        assertEquals(32, tokenizer.encode("hello ".repeat(100)).size)
-        assertFalse(tokenizer.encode("<|end_of_text|>").drop(1).any { it < 4 })
+        assertArrayEquals(intArrayOf(0, 44, 2618, 328, 1010), tokens.encode("I want to go"))
+        assertArrayEquals(tokens.encode("I'm café"), tokens.encode("I’m cafe\u0301"))
+        assertEquals(32, tokens.encode("hello ".repeat(100)).size)
+        assertFalse(tokens.encode("<|end_of_text|>").drop(1).any { it < 4 })
     }
 
     /** Host JNI smoke test. The APK's ARM64 library cannot run in the build host's JVM. */
     @Test fun releasedWeights() {
         val library = System.getProperty("hex.typing.library")
         assumeTrue(library != null)
-        System.load(library)
-        val tokens = TypingTokens(File(assets, "tokens.bin").inputStream())
+        System.load(requireNotNull(library))
         val weights = File(assets, "weights.bin").inputStream().channel.use {
             it.map(FileChannel.MapMode.READ_ONLY, 0, it.size())
         }

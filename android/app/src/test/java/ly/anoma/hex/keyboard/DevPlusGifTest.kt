@@ -6,22 +6,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusGifTest {
-    @Test fun reactionSearchMatchesKeywordsAndCategories() {
-        val gif = Reaction("1", "LOL", "Joy", "haha laugh funny")
-        assertTrue(gif.matches("Joy LAUGH"))
-        assertTrue(gif.matches("lol"))
-        assertFalse(gif.matches("laugh sad"))
-    }
-
-    @Test fun everyPackEntryIsAnAnimatedGif() {
+    @Test fun bundledReactionsAreSearchableAnimatedGifs() {
         val root = File("src/debug/assets/reactions")
-        val rows = File(root, "index.tsv").readLines()
-        assertEquals(24, rows.size)
-        assertEquals(rows.size, rows.map { it.substringBefore('\t') }.distinct().size)
-        for (line in rows) {
+        val gifs = File(root, "index.tsv").readLines().map { line ->
             val fields = line.split('\t')
-            assertEquals(4, fields.size)
-            val file = File(root, fields.first() + ".gif")
+            assertEquals(line, 4, fields.size)
+            Reaction(fields[0], fields[1], fields[2], fields[3])
+        }
+        assertEquals(24, gifs.size)
+        assertEquals(gifs.size, gifs.distinctBy { it.id }.size)
+        val lol = gifs.single { it.title == "LOL" }
+        assertTrue(lol.matches("Joy LAUGH"))
+        assertTrue(lol.matches("lol"))
+        assertFalse(lol.matches("laugh sad"))
+        for (gif in gifs) {
+            val file = File(root, gif.id + ".gif")
             DataInputStream(file.inputStream().buffered()).use { input ->
                 assertTrue(file.name, frames(input) > 1)
             }

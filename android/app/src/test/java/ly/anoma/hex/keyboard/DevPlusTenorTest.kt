@@ -15,45 +15,38 @@ class DevPlusTenorTest {
         return """<script type="text/x-cache" id="store-cache">$data</script>"""
     }
 
-    @Test fun blankGetsFeaturedAndQueriesStayOnTenor() {
-        assertEquals("https://tenor.com/", Tenor.page(""))
-        assertEquals("https://tenor.com/search/happy-dance-gifs", Tenor.page("  Happy dance! "))
-        assertEquals("https://tenor.com/search/test-42-gifs", Tenor.page("//test?#42"))
+    @Test fun searchUsesOneEncodedTenorPathOrTheFeaturedPage() {
+        for ((query, path) in listOf("" to "/", "  Happy dance! " to "/search/happy-dance-gifs",
+            "//test?#42" to "/search/test-42-gifs", "Café 🥳 / ?#" to "/search/café-🥳-gifs")) {
+            val url = java.net.URI(Tenor.page(query))
+            assertEquals(query, "https", url.scheme)
+            assertEquals(query, "tenor.com", url.rawAuthority)
+            assertEquals(query, path, url.path)
+            if (path.all { it.code < 128 }) assertEquals(query, path, url.rawPath)
+            assertNull(query, url.query)
+            assertNull(query, url.fragment)
+        }
         assertTrue(Tenor.page("a".repeat(200)).length < 100)
     }
 
-    @Test fun searchKeepsAccentsAndEmojiInsideOneEncodedPathSegment() {
-        val url = java.net.URI(Tenor.page("Café 🥳 / ?#"))
-        assertEquals("tenor.com", url.host)
-        assertEquals("/search/café-🥳-gifs", url.path)
-        assertNull(url.query)
-        assertNull(url.fragment)
-    }
-
-    @Test fun distinctSearchAndFeaturedResults() {
-        val expected = listOf(TenorGif("tenor-123", "Happy dance", preview, full))
+    @Test fun bothLayoutsFilterUnsafeResultsDeduplicateAndEnforceSizeLimits() {
+        val gif = TenorGif("tenor-123", "Happy dance", preview, full)
+        val capped = row.replace("100000", "99999999")
         for (featured in listOf(true, false)) {
-            assertEquals(expected, Tenor.parse(page("$row,$row", featured), featured))
-            assertTrue(Tenor.parse(page("", featured), featured).isEmpty())
+            val layout = if (featured) "featured" else "search"
+            fun parse(rows: String) = Tenor.parse(page(rows, featured), featured)
+            assertEquals("$layout duplicates", listOf(gif), parse("$row,$row"))
+            assertEquals("$layout size fallback", listOf(gif.copy(full = preview)), parse(capped))
+            assertTrue("$layout empty", parse("").isEmpty())
+            assertThrows(layout, IOException::class.java) { Tenor.parse("<html></html>", featured) }
+            for (bad in listOf(row.replace("123", "../x"), row.replace("media", "invalid"),
+                row.replaceFirst("{", """{"flags":["sticker"],"""), row.replaceFirst("{", """{"content_rating":"R","""))) {
+                assertTrue("$layout $bad", Tenor.parse(page(bad, featured), featured).isEmpty())
+            }
         }
-    }
 
-    @Test fun rejectsNonGifAndUnsafeSources() {
         for (url in listOf("http://media.tenor.com/a.gif", "https://media.tenor.com.evil.com/a.gif",
             "https://evil.com@media.tenor.com/a.gif", "https://media.tenor.com:8888/a.gif",
-            "file:///tmp/media.tenor.com/a.gif", "https://media.tenor.com/a.mp4")) assertFalse(Tenor.media(url))
-        for (bad in listOf(row.replace("123", "../x"), row.replace("media", "invalid"),
-            row.replaceFirst("{", """{"flags":["sticker"],"""), row.replaceFirst("{", """{"content_rating":"R","""))) {
-            assertTrue(Tenor.parse(page(bad), false).isEmpty())
-        }
-    }
-
-    @Test fun sizeLimitFallsBackToSmallerGif() {
-        val capped = row.replace("100000", "99999999")
-        assertEquals(preview, Tenor.parse(page(capped), false).single().full)
-    }
-
-    @Test(expected = IOException::class) fun layoutChangeIsNotAnEmptySearch() {
-        Tenor.parse("<html></html>", false)
+            "file:///tmp/media.tenor.com/a.gif", "https://media.tenor.com/a.mp4")) assertFalse(url, Tenor.media(url))
     }
 }

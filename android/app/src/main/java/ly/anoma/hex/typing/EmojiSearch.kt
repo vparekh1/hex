@@ -38,12 +38,18 @@ internal class EmojiSearch private constructor(private val emoji: List<String>, 
      * whole name word scores 4, a name prefix 3, a whole keyword 2 and a keyword prefix 1; among equals a short name
      * the query fills ("red heart") beats a long one it only touches, then [boost] (your use, 0 to 1), then catalog
      * order. The iPhone's ranking, term for term. */
-    fun search(query: String, limit: Int = 80, boost: (String) -> Float = { 0f }): List<String> {
+    fun search(query: String, limit: Int = 80, boost: (String) -> Float = { 0f }) =
+        matching(query, limit, true, boost)
+
+    internal fun scan(query: String) = matching(query, 80, false) { 0f }
+
+    private fun matching(query: String, limit: Int, indexed: Boolean, boost: (String) -> Float): List<String> {
         val terms = words(query).sortedByDescending { it.length }
         if (terms.isEmpty()) return emptyList()
-        val candidates = prefixes[terms.first().take(2)] ?: return emptyList()
+        val candidates = if (indexed) prefixes[terms.first().take(2)] ?: return emptyList() else null
         val scored = ArrayList<Pair<Int, Float>>()
-        for (i in candidates) {
+        for (at in 0 until (candidates?.size ?: emoji.size)) {
+            val i = candidates?.get(at) ?: at
             var total = 0f
             var all = true
             for (term in terms) {

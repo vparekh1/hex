@@ -168,8 +168,12 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                 view.contentDescription = item.title + if (item.id in saved) ", saved" else ""
                 view.isFocusable = true
                 val request = generation
+                KeyboardWork.animations++
                 view.loadWhenVisible {
-                    if (current(request) && (!remote || online(request))) load(item, view, sources[item.id])
+                    if (current(request) && (!remote || online(request))) {
+                        KeyboardWork.animationRequests++
+                        load(item, view, sources[item.id])
+                    }
                 }
             }
         }

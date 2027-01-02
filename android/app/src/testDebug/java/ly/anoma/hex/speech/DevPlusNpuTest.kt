@@ -48,7 +48,7 @@ class DevPlusNpuTest {
         assertEquals(" d", vocab[276])
     }
 
-    @Test fun verifiedArchivePreservesExternalWeightsAndRejectsEscapes() {
+    @Test fun onlyCompleteSafeArchivesInstallAndOnlyTheirEncoderUsesTheCompiledCache() {
         val temp = createTempDirectory().toFile()
         try {
             val bundle = File(temp, "weights.zip")
@@ -68,8 +68,27 @@ class DevPlusNpuTest {
             assertFalse(dir.exists())
             archive(listOf("encoder.onnx/encoder.onnx", "encoder.onnx/weights.bin", "decoder.onnx", "joint.onnx"))
             unpackTdt(bundle, dir)
-            assertEquals(3, tdtFiles(dir).size)
+            val models = tdtFiles(dir)
+            assertEquals(3, models.size)
             assertTrue(File(dir, "encoder.onnx/weights.bin").isFile)
+
+            val cache = File(temp, "parakeet-qnn")
+            val encoder = tdtGraph("encoder", models, cache, compile = true)
+            assertTrue(encoder.npu)
+            assertEquals(models["encoder"], encoder.file)
+            assertEquals(File(cache, "encoder.onnx"), encoder.saveTo)
+            val runtime = tdtGraph("encoder", models, cache, compile = false)
+            assertTrue(runtime.npu)
+            assertEquals(encoder.saveTo, runtime.file)
+            assertNull(runtime.saveTo)
+            for (part in listOf("decoder", "joint")) {
+                for (compile in listOf(true, false)) {
+                    val graph = tdtGraph(part, models, cache, compile)
+                    assertFalse(graph.npu)
+                    assertNull(graph.saveTo)
+                    assertEquals(models[part], graph.file)
+                }
+            }
         } finally {
             temp.deleteRecursively()
         }
@@ -103,27 +122,6 @@ class DevPlusNpuTest {
             assertEquals(TdtState.Off, state(selected = null, installed = false))
         } finally {
             dir.deleteRecursively()
-        }
-    }
-
-    @Test fun onlyTheEncoderUsesQnnAndReopensFromTheCompiledCache() {
-        val cache = File("parakeet-qnn")
-        val models = listOf("encoder", "decoder", "joint").associateWith { File("model/${it}_onnx/$it.onnx") }
-        val encoder = tdtGraph("encoder", models, cache, compile = true)
-        assertTrue(encoder.npu)
-        assertEquals(models["encoder"], encoder.file)
-        assertEquals(File(cache, "encoder.onnx"), encoder.saveTo)
-        val runtime = tdtGraph("encoder", models, cache, compile = false)
-        assertTrue(runtime.npu)
-        assertEquals(encoder.saveTo, runtime.file)
-        assertNull(runtime.saveTo)
-        for (part in listOf("decoder", "joint")) {
-            for (compile in listOf(true, false)) {
-                val graph = tdtGraph(part, models, cache, compile)
-                assertFalse(graph.npu)
-                assertNull(graph.saveTo)
-                assertEquals(models[part], graph.file)
-            }
         }
     }
 

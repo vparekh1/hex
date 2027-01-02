@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import ly.anoma.hex.BuildConfig
 import ly.anoma.hex.MainActivity
 import ly.anoma.hex.R
+import ly.anoma.hex.keyboard.KeyboardWork
 import ly.anoma.hex.keyboard.StripNotice
 import ly.anoma.hex.keyboard.Tap
 import ly.anoma.hex.keyboard.TapCounts
@@ -99,44 +100,50 @@ internal object Diagnostics {
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var jobs = 0L
 
-    enum class RamblerCheck { Clip, Windows, Lengths }
-    data class RamblerRun(val progress: String? = null, val check: RamblerCheck? = null,
-                          val reports: Map<RamblerCheck, String> = emptyMap())
-    val rambler = MutableStateFlow(RamblerRun())
-    @Volatile private var stopRambler = false
-    val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running || rambler.value.progress != null
+    enum class LabCheck { Clip, Windows, Lengths, Performance }
+    data class LabRun(val progress: String? = null, val check: LabCheck? = null,
+                          val reports: Map<LabCheck, String> = emptyMap())
+    val labRun = MutableStateFlow(LabRun())
+    @Volatile private var stopCheck = false
+    val busy get() = app.value is Speed.Running || keyboard.value is Speed.Running || labRun.value.progress != null
 
-    fun runRambler(context: Context, check: RamblerCheck) {
+    fun runCheck(context: Context, check: LabCheck) {
         if (!BuildConfig.DEBUG || busy || keyboard.value == Speed.Waiting) return
         val c = context.applicationContext
-        stopRambler = false
-        val previous = rambler.value
-        val run = RamblerRun("Preparing the test…", check, previous.reports - check)
-        rambler.value = run
+        stopCheck = false
+        val performance = check == LabCheck.Performance
+        val activity = if (performance) KeyboardWork.snapshot() + "\n\n" + lastDictationLines(lastDictation.value) else ""
+        val label = if (performance) "Performance test" else "Rambler test"
+        val previous = labRun.value
+        val run = LabRun("Preparing the test…", check, previous.reports - check)
+        labRun.value = run
         fun progress(step: String) {
-            if (!stopRambler) rambler.value = run.copy(progress = step)
+            if (!stopCheck) labRun.value = run.copy(progress = step)
         }
         worker.execute {
             val result = try {
-                if (facts.value == null) facts.value = collect(c)
-                if (check != RamblerCheck.Clip) S1Worker.compareRambles(c, check == RamblerCheck.Windows, ::progress) { stopRambler }
-                else RamblerTest.run(c, { -(++jobs) }, ::progress) { stopRambler }
+                if (!performance && facts.value == null) facts.value = collect(c)
+                when (check) {
+                    LabCheck.Performance -> PerformanceReport.run(c, activity, ::progress) { stopCheck }
+                    LabCheck.Clip -> RamblerTest.run(c, { -(++jobs) }, ::progress) { stopCheck }
+                    else -> S1Worker.compareRambles(c, check == LabCheck.Windows, ::progress) { stopCheck }
+                }
             } catch (_: java.util.concurrent.CancellationException) {
-                "Rambler test cancelled."
+                "$label cancelled."
             } catch (_: Exception) {
-                "Rambler test could not finish. Check the downloaded English models and try again."
+                "$label could not finish. Check the downloaded English models and try again."
             } catch (_: LinkageError) {
-                "Rambler test could not load the model libraries."
+                "$label could not load the model libraries."
             }
-            val message = if (stopRambler) "Rambler test cancelled." else result
-            rambler.value = RamblerRun(reports = previous.reports + (check to message))
+            val message = if (stopCheck) "$label cancelled." else result
+            labRun.value = LabRun(reports = previous.reports + (check to message))
         }
     }
 
-    fun cancelRambler() {
-        stopRambler = true
-        val current = rambler.value
-        if (current.progress != null) rambler.compareAndSet(current, current.copy(progress = "Stopping…"))
+    fun cancelCheck() {
+        stopCheck = true
+        val current = labRun.value
+        if (current.progress != null) labRun.compareAndSet(current, current.copy(progress = "Stopping…"))
     }
 
     fun check(context: Context) {

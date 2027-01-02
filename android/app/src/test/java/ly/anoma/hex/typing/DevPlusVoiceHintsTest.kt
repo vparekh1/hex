@@ -8,7 +8,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusVoiceHintsTest {
-    @Test fun repeatedOnlyUnambiguousPreferredSpelling() {
+    @Test fun filteredJournalAndDictionaryHintsRespectManualPriorityAndBothBudgets() {
         val rows = listOf(
             TypingJournal.PairCount("jrllo", "hello", 1, false),
             TypingJournal.PairCount("ciru", "city", 4, false),
@@ -19,32 +19,28 @@ class DevPlusVoiceHintsTest {
             TypingJournal.PairCount("clodflare", "cloudflare", 5, false),
             TypingJournal.PairCount("nme", "name", 3, false)
         )
-        assertEquals(listOf("cloudflare", "krishna"), TypingVoiceHints.repeated(rows) { _, target -> target == "name" })
-    }
-
-    @Test fun personalDictionaryIsEnglishOrGlobalAndFiltered() {
+        val repeated = TypingVoiceHints.repeated(rows) { _, target -> target == "name" }
+        assertEquals(listOf("cloudflare", "krishna"), repeated)
         val entries = listOf(
             DictionaryEntry(1, "Cloudflare", "en_US"), DictionaryEntry(2, "Jai Shri Krishna", null),
             DictionaryEntry(3, "Bhagvad Gita", "en-IN"), DictionaryEntry(4, "bonjour", "fr"),
             DictionaryEntry(5, "user@example.com", "en"), DictionaryEntry(6, "OTP123", "en"),
             DictionaryEntry(7, "https://site", null), DictionaryEntry(8, "one\ntwo", "en")
         )
-        assertEquals(listOf("Bhagvad Gita", "Jai Shri Krishna", "Cloudflare"), TypingVoiceHints.dictionary(entries))
-    }
-
-    @Test fun respectManualHintsAndBothLimits() {
-        val base = listOf("Hex", "MYAPP")
+        val dictionary = TypingVoiceHints.dictionary(entries)
+        assertEquals(listOf("Bhagvad Gita", "Jai Shri Krishna", "Cloudflare"), dictionary)
+        val en = SpeechOptions(Style.Polished, DictationLanguage.English, true, false, vocabulary = listOf("Hex"))
+        val base = en.decoderHints + "MYAPP"
         val many = ('a'..'z').map { "longpersonalword$it" }
-        val hints = TypingVoiceHints.combine(base, listOf("myapp", "cloudflare"), listOf("Cloudflare", "HEX") + many)
+        val hints = TypingVoiceHints.combine(base, listOf("myapp") + repeated, dictionary + "HEX" + many)
         assertEquals(base + "Cloudflare", hints.take(3))
         assertTrue(hints.drop(2).sumOf { it.length + 2 } <= 192)
         val short = ('a'..'z').map { "app$it" }
         assertEquals(16, TypingVoiceHints.combine(emptyList(), short, short.reversed()).size)
         assertEquals(hints.size, hints.distinctBy { it.lowercase() }.size)
-    }
 
-    @Test fun onlyEnglishDictationUsesTheNewHints() {
-        val en = SpeechOptions(Style.Polished, DictationLanguage.English, true, false, vocabulary = listOf("Hex"))
+        assertEquals(hints, en.copy(vocabulary = base, spokenTerms = hints.drop(2)).decoderHints)
+        assertEquals(base, en.copy(vocabulary = base, spokenTerms = hints.drop(2), translate = true).decoderHints)
         assertTrue(en.acceptsTypingHints)
         assertTrue(en.copy(fastEnglish = true).acceptsTypingHints)
         assertFalse(en.copy(translate = true).acceptsTypingHints)

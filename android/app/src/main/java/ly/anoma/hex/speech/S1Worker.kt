@@ -330,6 +330,8 @@ internal object S1Worker {
     // Called by the transcription worker. A GPU failure used to skip this
     // section entirely. A recovery gets its own deadline even if the GPU hung.
     fun refine(app: Context, text: String, mode: CleanupMode, cancelled: () -> Boolean): String? {
+        // A recording may already have been open when diagnostics started.
+        liveSession = Any()
         fun stopped() = cancelled() || Thread.currentThread().isInterrupted ||
             benchmark.value != null || current(app).testing || !S1Model.installed(app)
         if (stopped() || TranscriptGuard.reserved(text)) return null
@@ -343,6 +345,30 @@ internal object S1Worker {
                 }
             },
             report = { status.value = it }, accelerator = selected.engine.label)
+    }
+
+    // Fixed prompts only. Use attempt directly so a failed accelerator cannot
+    // select a different engine or contribute a CPU fallback to the timings.
+    fun performanceReport(app: Context, cancelled: () -> Boolean): String {
+        val session = liveSession
+        val selected = current(app)
+        if (!S1Model.installed(app)) return "S1-mini skipped. Model missing."
+        if (selected.testing || benchmark.value != null || worker.activeCount != 0)
+            return "S1-mini skipped. Worker busy."
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        fun stopped() = cancelled() || Thread.currentThread().isInterrupted || liveSession !== session ||
+            backend.value !== selected || benchmark.value != null || System.nanoTime() >= deadline
+        return try {
+            S1PrefixCheck.report(selected.engine.label, ::stopped, { System.nanoTime() / 1_000_000 }) { prompt, prepare ->
+                attempt(app, prompt, selected.enabled, ::stopped, prepare)
+            }
+        } catch (_: CancellationException) {
+            when {
+                cancelled() || Thread.currentThread().isInterrupted -> throw CancellationException()
+                System.nanoTime() >= deadline -> "S1-mini stopped. Time limit reached."
+                else -> "S1-mini stopped. Worker busy or engine changed."
+            }
+        }
     }
 
     // Called on the diagnostics executor. Keep the same backend throughout.

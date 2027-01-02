@@ -20,7 +20,8 @@ internal interface Lexicon {
  * replaced by its phrase (`replacement`). Words in the model's alphabet only; nothing is written. */
 internal class PersonalWords @JvmOverloads constructor(
     private val model: TypingModel, words: Collection<String>, shortcuts: Map<String, String>,
-    private val stored: Map<String, DictionaryEntry> = emptyMap()
+    private val stored: Map<String, DictionaryEntry> = emptyMap(),
+    imports: Imports? = null
 ) : Lexicon {
     /** Only ordinary Android dictionary rows are removable. Imported words,
      * shortcut expansions and contact candidates have no row here. */
@@ -39,19 +40,38 @@ internal class PersonalWords @JvmOverloads constructor(
     // Lowercase shortcut -> phrase as stored.
     private val shortcuts = shortcuts.mapKeys { it.key.lowercase() }
 
-    private class Entry(val codes: ByteArray, val text: String, val lower: String)
+    internal class Entry(val codes: ByteArray, val text: String, val lower: String)
+
+    /** Owned by one immutable imported file snapshot. Replacing or clearing the file drops its
+     * indexes. No Android entries or shortcut expansions are retained here. */
+    class Imports(private val source: List<String>) : AbstractList<String>() {
+        override val size get() = source.size
+        override fun get(index: Int) = source[index]
+        private val compiled = java.util.WeakHashMap<TypingModel, List<Entry>>()
+
+        @Synchronized fun entries(model: TypingModel) = compiled.getOrPut(model) {
+            sorted(encode(model, newTo(model, source)))
+        }
+    }
+
+    // Never share the gesture's contact names or learned continuations with another reader.
+    val swipeBase by lazy { SwipeReader.base(model, this) }
 
     init {
-        val byCodes = LinkedHashMap<String, Entry>()
-        for (word in words) {
-            val lower = word.lowercase()
-            if (lower.length !in 2..TypingWord.MAX_LENGTH || lower.any { !it.isLetter() && it != '\'' }) continue
-            val encoded = ByteArray(lower.length)
-            var ok = true
-            for ((i, c) in lower.withIndex()) { val code = model.code(c); if (code == 0) { ok = false; break }; encoded[i] = code.toByte() }
-            if (ok) byCodes.putIfAbsent(lower, Entry(encoded, word, lower))
+        val local = encode(model, words)
+        val own = sorted(local)
+        val sorted = if (imports == null) own else {
+            val extra = imports.entries(model)
+            // Match the stable sort of Android rows followed by imported rows. Android wins ties.
+            val merged = ArrayList<Entry>(own.size + extra.size)
+            var i = 0
+            for (entry in extra) {
+                while (i < own.size && compare(own[i].codes, entry.codes) <= 0) merged.add(own[i++])
+                if (entry.lower !in local) merged.add(entry)
+            }
+            while (i < own.size) merged.add(own[i++])
+            merged
         }
-        val sorted = byCodes.values.sortedWith { a, b -> compare(a.codes, b.codes) }
         codes = Array(sorted.size) { sorted[it].codes }
         texts = Array(sorted.size) { sorted[it].text }
         lowers = Array(sorted.size) { sorted[it].lower }
@@ -143,6 +163,21 @@ internal class PersonalWords @JvmOverloads constructor(
     }
 
     companion object {
+        private fun sorted(entries: Map<String, Entry>) = entries.values.sortedWith { a, b -> compare(a.codes, b.codes) }
+
+        private fun encode(model: TypingModel, words: Collection<String>): Map<String, Entry> {
+            val byCodes = LinkedHashMap<String, Entry>()
+            for (word in words) {
+                val lower = word.lowercase()
+                if (lower.length !in 2..TypingWord.MAX_LENGTH || lower.any { !it.isLetter() && it != '\'' }) continue
+                val encoded = ByteArray(lower.length)
+                var ok = true
+                for ((i, c) in lower.withIndex()) { val code = model.code(c); if (code == 0) { ok = false; break }; encoded[i] = code.toByte() }
+                if (ok) byCodes.putIfAbsent(lower, Entry(encoded, word, lower))
+            }
+            return byCodes
+        }
+
         private fun compare(a: ByteArray, b: ByteArray): Int {
             for (i in 0 until minOf(a.size, b.size)) {
                 val d = (a[i].toInt() and 255) - (b[i].toInt() and 255)
@@ -188,7 +223,8 @@ internal class PersonalWords @JvmOverloads constructor(
             } catch (_: RuntimeException) {
                 words.clear(); shortcuts.clear(); stored.clear()
             }
-            return PersonalWords(model, words + newTo(model, imported), shortcuts, stored)
+            return if (imported is Imports) PersonalWords(model, words, shortcuts, stored, imported)
+            else PersonalWords(model, words + newTo(model, imported), shortcuts, stored)
         }
 
         /** The [imported] words the model doesn't already have. */

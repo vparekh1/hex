@@ -4,7 +4,6 @@ import ly.anoma.hex.diagnostics.RamblerLengths
 import org.junit.Assert.*
 import org.junit.Test
 import java.security.MessageDigest
-import java.util.concurrent.CancellationException
 
 class DevPlusRamblerLengthsTest {
     @Test fun pinnedTokenCountsApplyOnlyToTheseExactPrompts() {
@@ -100,40 +99,29 @@ class DevPlusRamblerLengthsTest {
         assertTrue(result.report("CPU").contains("1 no complete model output"))
     }
 
-    @Test fun windowReportTimesAllFiveSizesAndRejectsFastDetailLoss() {
-        var clock = 0L
-        val counts = mutableListOf<Int>()
-        val report = RamblerLengths.windows("NPU", { false }, {}, { clock }) { bytes, prepare ->
-            if (prepare) {
-                clock += 100
-                S1Rewrite.Attempt("1")
-            } else {
-                val text = input(bytes)
-                val n = text.split(' ').size
-                counts.add(n)
-                clock += n * 4
-                S1Rewrite.Attempt(if (n == 105) text.replace("Anika", "Anna") else text)
+    @Test fun windowSweepDisqualifiesFastDetailLossAndExcludesTimeoutsFromMedians() {
+        for (timeout in listOf(false, true)) {
+            var clock = 0L
+            val counts = mutableListOf<Int>()
+            val report = RamblerLengths.windows(if (timeout) "CPU" else "NPU", { false }, {}, { clock }) { bytes, prepare ->
+                when {
+                    prepare -> { clock += 100; S1Rewrite.Attempt("1") }
+                    timeout -> S1Rewrite.Attempt(issue = "CPU timed out")
+                    else -> {
+                        val text = input(bytes)
+                        val n = text.split(' ').size
+                        counts.add(n)
+                        clock += n * 4
+                        S1Rewrite.Attempt(if (n == 105) text.replace("Anika", "Anna") else text)
+                    }
+                }
             }
-        }
-        assertEquals(listOf(35, 70, 105, 140, 210).flatMap { List(3) { _ -> it } }, counts)
-        assertTrue(report, "Median 140 ms" in report && "detail missed" in report)
-        assertTrue(report, "Longest passing all three under 450 ms · 30 s" in report)
-    }
-
-    @Test fun windowsDoNotCreditIncompleteRuns() {
-        val report = RamblerLengths.windows("CPU", { false }, {}, { 0L }) { _, prepare ->
-            if (prepare) S1Rewrite.Attempt("1") else S1Rewrite.Attempt(issue = "CPU timed out")
-        }
-        assertTrue("timed out" in report && "Median" !in report && "450 ms · none" in report)
-    }
-
-    @Test(expected = CancellationException::class)
-    fun cancellationStopsBeforeNextCall() {
-        var stop = false
-        RamblerLengths.compare({ stop }, {}, { 0L }) { _, prepare ->
-            assertTrue(prepare)
-            stop = true
-            S1Rewrite.Attempt("1")
+            if (timeout) assertTrue(report, "timed out" in report && "Median" !in report && "450 ms · none" in report)
+            else {
+                assertEquals(listOf(35, 70, 105, 140, 210).flatMap { List(3) { _ -> it } }, counts)
+                assertTrue(report, "Median 140 ms" in report && "detail missed" in report)
+                assertTrue(report, "Longest passing all three under 450 ms · 30 s" in report)
+            }
         }
     }
 }

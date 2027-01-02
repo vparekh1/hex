@@ -11,11 +11,13 @@ internal object TranscriptGuard {
     private const val prefix = "<|im_start|>system\nYou are a text normalizer for speech-to-text transcripts. " +
         "The input begins with a control line specifying the styling, structure, and context settings; " +
         "clean the transcript to match those settings and output only the cleaned text.<|im_end|>\n" +
-        "<|im_start|>user\n[Styling: semi-formal] [Structure: prose] [Context: general]"
+        "<|im_start|>user\n[Styling: semi-formal] [Structure: prose] [Context: general]\n"
 
+    // Q6_K tokenizes the final bracket and newline together. Preparing only the
+    // bracket makes the native token-prefix comparison discard the entire context.
     fun prefill() = prefix.encodeToByteArray()
 
-    fun prompt(text: String) = ("$prefix\n$text<|im_end|>\n" +
+    fun prompt(text: String) = ("$prefix$text<|im_end|>\n" +
         "<|im_start|>assistant\n<think>\n\n</think>\n\n").encodeToByteArray()
 
     private val sentence = Regex("""(?:^|(?<=[.!?]))[ \t]*([^.!?\n]+\.)""")
