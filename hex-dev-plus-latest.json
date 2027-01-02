@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.32",
+  "version": "0.2.4-dev-plus.33",
   "source": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
-  "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "39c19380c89c985722a2cd8c9cc891537b40ec6d",
-  "previous_plus": "95598b56a2c2746c479d5b800df33cccdbdca243",
-  "inputs": "3c54e24a73644277ee755a2d86cb7db6e14847480211d8111486ab9baa6d2ce2",
-  "previous_inputs": "183e2a4d3407887d486a3acdab70d260625564e2bf372496fc4e4dbea66c2c44",
-  "run_id": 53240716300,
-  "nightly_number": 45,
-  "run_number": 32,
-  "artifact_id": 18442004451,
-  "version_code": 37,
+  "previous": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
+  "plus": "15a2b81dcd3e19db449d5c8bc3e3def666fa184a",
+  "previous_plus": "39c19380c89c985722a2cd8c9cc891537b40ec6d",
+  "inputs": "a42383f0feb6f10db3df730414821c7279f9dc08202d5788867fbe2c3d069df1",
+  "previous_inputs": "3c54e24a73644277ee755a2d86cb7db6e14847480211d8111486ab9baa6d2ce2",
+  "run_id": 53241910352,
+  "nightly_number": 46,
+  "run_number": 33,
+  "artifact_id": 18443541684,
+  "version_code": 38,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53240716300/artifacts/18442004451",
-  "sha256": "de5251d5729f1bcea6d4700e528e8b85481f492eddeba70ceb629888364c8232",
-  "created_at": "2027-01-02T03:29:10Z",
-  "expires_at": "2027-01-16T03:29:04Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53241910352/artifacts/18443541684",
+  "sha256": "e2cbe7b4538c527f02a9aa28b94d88ed6298bc2f7381b6b05d6c47a42729728e",
+  "created_at": "2027-01-02T03:36:37Z",
+  "expires_at": "2027-01-16T03:36:32Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "39c19380c89c985722a2cd8c9cc891537b40ec6d",
-      "title": "Reuse verified S1 builds, index English typing and add a unified Labs performance report"
+      "commit": "15a2b81dcd3e19db449d5c8bc3e3def666fa184a",
+      "title": "Overlap verified native reuse with model downloads and skip unchanged Rust builds"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-37-18442004451/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-38-18443541684/Hex-Dev-Plus.apk"
 }
