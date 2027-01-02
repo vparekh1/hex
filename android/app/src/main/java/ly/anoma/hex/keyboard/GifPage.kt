@@ -7,6 +7,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Space
 import android.widget.TextView
 import android.widget.Toast
 import ly.anoma.hex.R
@@ -17,6 +18,9 @@ import kotlin.math.roundToInt
 /** Inside the existing IME menu. Search keys never enter the host editor. */
 internal class GifPage(private val ime: HexKeyboard, private val body: LinearLayout, private val close: () -> Unit) {
     private companion object {
+        const val columns = 3
+        const val pageRows = 3
+        const val pageSize = columns * pageRows
         val network = Executors.newFixedThreadPool(3) { Thread(it, "Hex Tenor") }
     }
     private val app = ime.applicationContext
@@ -98,10 +102,10 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         render()
     }
 
-    private fun render() {
+    private fun render(keepScroll: Boolean = false) {
         stop()
         if (!allowed()) return
-        (body.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
+        if (!keepScroll) (body.parent as? android.widget.ScrollView)?.scrollTo(0, 0)
         val remote = category == "Tenor"
         if (!remote || ime.feedback.tenorGifs) {
             body.addView(label(query.ifEmpty { if (remote) "Search Tenor GIFs" else "Search offline GIFs" }, true) {
@@ -155,15 +159,17 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             "Mine" -> "Import GIFs in Labs › Keyboard."
             else -> "No matching GIFs"
         }))
-        for (batch in items.drop(offset).take(9).chunked(3)) {
+        val rows = items.drop(offset).take(pageSize).chunked(columns)
+        val rowHeight = dp(88)
+        for (batch in rows) {
             val row = LinearLayout(context)
             body.addView(row)
-            for (index in 0..2) {
+            for (index in 0 until columns) {
                 val view = MediaTile(context).apply {
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
-                row.addView(view, LinearLayout.LayoutParams(0, dp(88), 1f))
+                row.addView(view, LinearLayout.LayoutParams(0, rowHeight, 1f))
                 val item = batch.getOrNull(index) ?: continue
                 view.contentDescription = item.title + if (item.id in saved) ", saved" else ""
                 view.isFocusable = true
@@ -177,10 +183,15 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                 }
             }
         }
+        // Keep the footer at the same height on a short last page. Otherwise Android
+        // clamps the scroll position to the shorter content during layout.
+        if (offset > 0 && rows.size < pageRows) {
+            body.addView(Space(context), -1, (pageRows - rows.size) * rowHeight)
+        }
         val footer = LinearLayout(context).apply { gravity = Gravity.CENTER }
-        if (offset > 0) footer.addView(label("‹ Earlier") { offset -= 9; render() })
+        if (offset > 0) footer.addView(label("‹ Earlier") { offset -= pageSize; render(keepScroll = true) })
         footer.addView(label("Hold to save"))
-        if (items.size > offset + 9) footer.addView(label("More ›", true) { offset += 9; render() })
+        if (items.size > offset + pageSize) footer.addView(label("More ›", true) { offset += pageSize; render(keepScroll = true) })
         body.addView(footer)
     }
 
