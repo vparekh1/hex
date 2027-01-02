@@ -47,6 +47,14 @@ class DevPlusParakeetHintsTest {
         pick(tie, 8192)
         pick(tie, vocabulary.indexOf(" the"))
         assertEquals("then", tie.closeCall())
+        for ((word, other) in speechPairs) {
+            assertTrue(word, vocabulary.indexOf(" $word") >= 274)
+            assertEquals(word, speechPairs[other])
+        }
+        for (word in listOf("some", "with", "well")) {
+            pick(tie, vocabulary.indexOf(" $word"), vocabulary.indexOf(" ${speechPairs.getValue(word)}"))
+        }
+        assertEquals("then some with", tie.closeCall())
     }
 
     @Test fun rankAndMatchingPrefixesControlTheMarginForBiasingSplitWords() {

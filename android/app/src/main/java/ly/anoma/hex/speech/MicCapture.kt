@@ -143,7 +143,7 @@ internal class MicCapture(
     /** Speech began in a recording started with a [SpeechEnd] (Labs › Dictation › Speech recognizer for apps). */
     private val speaking: () -> Unit = {},
 ) {
-    private class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
+    private inner class Ticket(val options: SpeechOptions, val field: Int, val end: SpeechEnd?, val audio: Context?) {
         val job = jobs.incrementAndGet()
         @Volatile var finish = false
         @Volatile var cancelled = false
@@ -165,7 +165,9 @@ internal class MicCapture(
         var kept = 0
         var spent: SpeechModel.Spent? = null
         // Only the serial transcription worker touches these until completion.
-        val rambler = options.ramblerRanker?.let(::RamblerSession)
+        val rambler = if (BuildConfig.DEBUG && place == DictationPlace.Keyboard && options.acceptsTypingHints &&
+            options.clean && options.cleanupMode.usesS1 && options.style != Style.Verbatim)
+            RamblerSession(options.ramblerRanker) else null
         val sections = StringBuilder()
         val raw = StringBuilder()
         var sectionNote: String? = null
@@ -432,7 +434,7 @@ internal class MicCapture(
                 spoken == DictationLanguage.English && candidates.all { it == DictationLanguage.English }
         }
         val npu = ticket.options.npuEnglish && engineFor(ticket.options) == Engine.English
-        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu, ticket.rambler != null)
+        val sections = StreamingPcm(BuildConfig.DEBUG, rate, earlyPauses || npu, npu, earlyPauses && ticket.options.cleanupMode == CleanupMode.Intelligent)
         val pcm = ShortArray(block)
         val audioManager = context.getSystemService(AudioManager::class.java)
         val focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)

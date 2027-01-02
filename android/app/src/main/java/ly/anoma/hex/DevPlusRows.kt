@@ -37,6 +37,11 @@ import ly.anoma.hex.speech.*
             }, noteLines = 4)
         }
     }
+    if (selected == CleanupMode.Intelligent && installed) {
+        Rule()
+        Toggle("Run Smart before Intelligent", "Remove fillers and false starts before S1-mini edits each section.",
+            speech.intelligentSmart, noteLines = 3) { speech.intelligentSmart = it }
+    }
     if (selected.usesS1 || installed || partial || download.busy || expanded) {
         Rule()
         when {

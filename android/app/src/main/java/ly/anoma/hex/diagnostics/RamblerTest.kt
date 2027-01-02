@@ -31,8 +31,8 @@ internal object RamblerTest {
 
     /** Feed the same 40 ms recorder blocks, preserving the time each section
      * would be available. The final callback always represents the Stop barrier. */
-    fun split(pcm: ShortArray, emit: (ShortArray?, Long, Boolean) -> Unit) {
-        val stream = StreamingPcm(true, earlyPauses = true, rambler = true)
+    fun split(pcm: ShortArray, npu: Boolean = false, emit: (ShortArray?, Long, Boolean) -> Unit) {
+        val stream = StreamingPcm(true, earlyPauses = true, npu = npu, intelligent = true)
         var at = 0
         val block = ShortArray(640)
         while (at < pcm.size) {
@@ -54,9 +54,9 @@ internal object RamblerTest {
         val ranker = VoiceRanker(neural::prefersSpelling)
         val options = SpeechOptions(Style.Polished, DictationLanguage.English, clean = true, translate = false,
             endWithPeriod = false, fastEnglish = true, npuEnglish = NpuSpeech.enabled(app),
-            cleanupMode = CleanupMode.Rambler, ramblerRanker = ranker)
+            cleanupMode = CleanupMode.Intelligent, ramblerRanker = ranker)
         try {
-            val report = StringBuilder("Rambler test · English · Initial S1-mini backend · ${S1Worker.current(app).engine.label}\n")
+            val report = StringBuilder("Intelligent and Rambler · English · Initial S1-mini backend · ${S1Worker.current(app).engine.label}\n")
             report.appendLine("Fixed text checks, including a simulated then/than acoustic tie. No microphone.")
             DevPlusCleanup.prepare(app, options)
             val warmStart = now()
@@ -107,7 +107,7 @@ internal object RamblerTest {
             val stop = start + pcm.size * 62500L
             speech.prepare(options)
             DevPlusCleanup.prepare(app, options)
-            split(pcm) { samples, offset, more ->
+            split(pcm, options.npuEnglish) { samples, offset, more ->
                 // A slow first decode can overlap Stop. Never restart the clock.
                 while (now() < start + offset) {
                     checkActive(cancelled)
@@ -138,7 +138,7 @@ internal object RamblerTest {
             report.appendLine("$beforeStop of ${raw.size} chunks decoded before Stop. Speech recognition ${ms(recognition)} ms total.")
             report.appendLine("Stop to text ready $wait ms · ${if (wait < 800) "under 800 ms" else "800 ms or more"}")
             report.appendLine("  ${session.stats.summary()}")
-            report.appendLine("Streamed result · $out")
+            report.appendLine("Intelligent · $out")
             val punctuation = Regex("""for you[.!?]\s+Ask""", RegexOption.IGNORE_CASE).containsMatchIn(out)
             report.appendLine("Sentence break before “Ask” · ${if (punctuation) "pass" else "check"}")
             // Time a fresh, unrestricted cleanup of precisely the same ASR text.
@@ -147,12 +147,12 @@ internal object RamblerTest {
             val whole = RamblerSession(ranker)
             val result = StringBuilder()
             val began = now()
-            whole.append(app, options, result, raw.joinToString(" "), engines.lastOrNull(), null,
+            whole.append(app, options.copy(cleanupMode = CleanupMode.Rambler), result, raw.joinToString(" "), engines.lastOrNull(), null,
                 more = false, stop = { 0L }, cancelled = cancelled, note = {})
             val elapsed = ms(now() - began)
             checkActive(cancelled)
             report.appendLine("Whole transcript cleanup alone $elapsed ms · ${if (whole.stats.accepted == 1) "S1-mini used" else "fallback"}")
-            report.appendLine("Whole result · $result")
+            report.appendLine("Rambler · $result")
             report.appendLine("Final S1-mini backend · ${S1Worker.current(app).engine.label}")
             report.append("Clip timing excludes microphone shutdown and editor insertion. See Last dictation for the real wait.")
             return report.toString()

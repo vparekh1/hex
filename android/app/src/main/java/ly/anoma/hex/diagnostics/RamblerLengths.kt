@@ -95,7 +95,7 @@ internal object RamblerLengths {
             appendLine("  Whole · ${largest(whole.filter { it.passed && it.waitMs < 1000 })}")
             appendLine("Passing requires every checked detail, one copy of each repeat, at least 95% word coverage and no fallback.")
             appendLine("2,048 shared tokens, up to 1,024 for output. Each sample leaves room for that output cap.")
-            append("Tests allow 12 s per model call. Live Rambler stops waiting for cleanup 750 ms after Stop.")
+            append("Tests allow 12 s per model call. Intelligent stops waiting 750 ms after Stop. Rambler uses large sections for long drafts.")
         }
     }
 

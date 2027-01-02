@@ -4,6 +4,7 @@ import android.content.Context
 
 /** Only timings and counters cross into the real dictation report. */
 internal class RamblerStats {
+    var mode = CleanupMode.Rambler
     var audioParts = 0
     var peakContext = 0
     var lastWindow = 0
@@ -20,7 +21,7 @@ internal class RamblerStats {
     var smartMs = 0L
     var rewriteMs = 0L
 
-    fun summary() = "Rambler used S1-mini for $accepted of $sections sections, fallbacks ${sections - accepted}\n" +
+    fun summary() = "${mode.name} used S1-mini for $accepted of $sections sections, fallbacks ${sections - accepted}\n" +
         "  Smart ${smartMs} ms, S1-mini ${rewriteMs} ms, 38M ${rankingMs} ms total\n" +
         "  38M changes $changes, comparisons $comparisons, skipped $skipped, $hints technical hints offered\n" +
         "  Prior context in $overlaps sections, $joins continuation joins, $overlapEdits edits to earlier text\n" +
@@ -31,24 +32,30 @@ internal class RamblerStats {
  * audio, so recording and hints can advance independently of S1. */
 internal class RamblerBatch {
     val text = StringBuilder()
+    private var words = 0
     private var duration = 0
     private var parts = 0
     var lastRaw = ""
         private set
 
-    fun add(raw: String, resolved: String, boundary: RamblerContext.Boundary, ms: Int, more: Boolean): Boolean {
+    fun add(raw: String, resolved: String, boundary: RamblerContext.Boundary, ms: Int, more: Boolean, whole: Boolean = false): Boolean {
         if (text.isNotEmpty()) {
             if (boundary.join && text.last() == '.') text.setLength(text.length - 1)
             if (!boundary.join && text.last().isLetterOrDigit() &&
                 (lastRaw.trimEnd().lastOrNull() == '.' || resolved.firstOrNull()?.isUpperCase() == true &&
-                    !RamblerContext.technical(resolved.substringBefore(' ')))) text.append('.')
+                    !technical(resolved.substringBefore(' ')))) text.append('.')
             text.append(' ')
             text.append(boundary.start(resolved))
         } else text.append(resolved)
         lastRaw = raw
         duration += ms
         parts++
-        // Two continuous 7–9 s decodes or up to three short pauses.
+        // Keep headroom for the prompt and output in S1's 2,048 token context.
+        // Flush on an audio boundary while recording exceptionally long drafts.
+        if (whole) {
+            words += resolved.count(Char::isWhitespace) + 1
+            return !more || words >= 480 || text.length >= 3200
+        }
         return !more || ms == 0 || duration >= 14_000 || parts >= 3
     }
 
@@ -58,6 +65,7 @@ internal class RamblerBatch {
         if (text.isEmpty()) return
         consume(text.toString(), lastRaw)
         text.clear()
+        words = 0
         duration = 0
         parts = 0
         lastRaw = ""
@@ -66,11 +74,11 @@ internal class RamblerBatch {
 
 /** One session per recording or fixed Labs replay. Same recognition hints,
  * language model, streaming joins, deadline and fallback for both. */
-internal class RamblerSession(ranker: VoiceRanker) {
+internal class RamblerSession(private val ranker: VoiceRanker?) {
     val stats = RamblerStats()
     private val history = RamblerContext { left, heard, alternative ->
         val start = System.nanoTime()
-        val selected = ranker.prefers(left, heard, alternative)
+        val selected = ranker?.prefers(left, heard, alternative)
         stats.rankingMs += (System.nanoTime() - start) / 1_000_000
         if (selected == null) stats.skipped++ else stats.comparisons++
         if (selected == true) stats.changes++
@@ -87,6 +95,7 @@ internal class RamblerSession(ranker: VoiceRanker) {
     }
 
     fun recognition(options: SpeechOptions, closeCall: (String) -> Unit): SpeechOptions {
+        if (ranker == null) return options
         val hints = history.terms
         stats.hints += hints.size
         return options.copy(spokenTerms = hints, closeCall = closeCall)
@@ -98,18 +107,22 @@ internal class RamblerSession(ranker: VoiceRanker) {
         if (cancelled() || raw.isBlank()) return false
         val spoken = SpokenText.prepareEnglish(raw, options)
         if (spoken.isBlank()) return false
+        stats.mode = options.cleanupMode
         stats.audioParts++
+        val whole = options.cleanupMode == CleanupMode.Rambler
         val edge = if (pending.text.isEmpty()) history.boundary(raw) else {
             val prior = RamblerContext.rollingTail(pending.text)
             val ended = pending.lastRaw.trimEnd().lastOrNull()?.let { it in ".!?…" } == true
             RamblerContext.Boundary(prior, !ended && RamblerContext.connects(raw), ended)
         }
-        val resolved = if (cleanupExpired(stop(), System.nanoTime() + 70_000_000L, more)) spoken else
+        val resolved = if (ranker == null) spoken else
             history.resolve(spoken, edge, options.vocabulary + options.replacements.map { it.write } +
-                options.fixes.map { it.meant }, closeCall.takeIf { ran == RanOn.Npu })
+                options.fixes.map { it.meant }, closeCall.takeIf { ran == RanOn.Npu }) {
+                !cancelled() && (whole || !cleanupExpired(stop(), System.nanoTime() + 70_000_000L, more))
+            }
         if (pending.text.isNotEmpty() && edge.join) stats.joins++
         history.remember(raw)
-        if (pending.add(raw, resolved, edge, audioMs, more)) {
+        if (pending.add(raw, resolved, edge, audioMs, more, whole)) {
             flush(context, options, out, ran, more, stop, cancelled, note)
         }
         return !cancelled()
@@ -136,10 +149,11 @@ internal class RamblerSession(ranker: VoiceRanker) {
                            raw: String, ran: RanOn?, more: Boolean, stop: () -> Long, cancelled: () -> Boolean,
                            note: (String) -> Unit) {
         val tick = stop()
-        val budget = if (tick != 0L && System.nanoTime() - tick >= 200_000_000L)
+        val whole = options.cleanupMode == CleanupMode.Rambler
+        val budget = if (whole) 0 else if (tick != 0L && System.nanoTime() - tick >= 200_000_000L)
             RamblerContext.shortWindowWords else RamblerContext.windowWords
         val boundary = history.boundary(spoken, budget)
-        fun expired() = cleanupExpired(stop(), System.nanoTime(), more)
+        fun expired() = !whole && cleanupExpired(stop(), System.nanoTime(), more)
         stats.sections++
         stats.peakContext = maxOf(stats.peakContext, boundary.prefix.length)
         val cleaned = DevPlusCleanup.clean(context, spoken, options, ran == RanOn.Faster || ran == RanOn.Npu,

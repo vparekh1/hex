@@ -825,7 +825,7 @@ class HexKeyboard : InputMethodService() {
         // Search has no app draft, signature, or correction history of its own.
         if (gifEditor != null) {
             val ranker = if (neural != null && options.acceptsTypingHints && options.clean &&
-                options.cleanupMode == CleanupMode.Rambler && options.style != Style.Verbatim) {
+                options.cleanupMode.usesS1 && options.style != Style.Verbatim) {
                 neural.prepareSpeech()
                 VoiceRanker(neural::prefersSpelling)
             } else null
@@ -834,7 +834,7 @@ class HexKeyboard : InputMethodService() {
         val voice = BuildConfig.DEBUG && feedback.voiceHints && options.acceptsTypingHints
         val npu = options.npuEnglish && options.acceptsTypingHints
         val rambler = neural != null && options.acceptsTypingHints && options.clean &&
-            options.cleanupMode == CleanupMode.Rambler && options.style != Style.Verbatim
+            options.cleanupMode.usesS1 && options.style != Style.Verbatim
         if (!rambler && !preferences.fieldWords && !voice && !(npu && feedback.voiceContacts)) return options
         val editor = currentInputEditorInfo ?: return options
         val kind = FieldTyping.of(editor.inputType, editor.imeOptions)

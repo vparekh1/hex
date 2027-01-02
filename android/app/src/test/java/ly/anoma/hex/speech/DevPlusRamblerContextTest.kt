@@ -52,6 +52,7 @@ class DevPlusRamblerContextTest {
             assertEquals(label, expected, out.toString())
         }
 
+        check("Ready.", "It's gonna run.", "Ready. It's going to run.", "Ready. It's going to run.", revised = false)
         val raw = "put it in the shared folder."
         val fixed = "Previous sentence. When the new version is ready, please $raw"
         for (stop in listOf("", ".")) {
@@ -190,5 +191,27 @@ class DevPlusRamblerContextTest {
         }
         assertEquals(listOf(10_000_000_000L to true, 11_000_000_000L to false), events)
         assertEquals(clip.size, streamed)
+    }
+
+    @Test fun wholeDraftWaitsForStopUnlessItNeedsAnotherWindow() {
+        val batch = RamblerBatch()
+        val chunk = List(40) { "word" }.joinToString(" ")
+        val edge = context().boundary(chunk)
+        repeat(11) { assertFalse(batch.add(chunk, chunk, edge, 12000, true, whole = true)) }
+        assertTrue(batch.add(chunk, chunk, edge, 12000, true, whole = true))
+        batch.drain { text, _ -> assertEquals(480, text.split(' ').size) }
+        assertFalse(batch.add("last", "last", edge, 9000, true, whole = true))
+        assertTrue(batch.add("words", "words", edge, 1000, false, whole = true))
+        assertEquals("last words", batch.text.toString())
+    }
+
+    @Test fun separateAcousticTiesRespectOffsetsPersonalPhrasesAndStop() {
+        val ctx = RamblerContext { _, _, _ -> true }
+        val text = "More then their sum"
+        val edge = ctx.boundary(text)
+        assertEquals("More than there some", ctx.resolve(text, edge, emptyList(), "then their sum"))
+        assertEquals("More than their sum", ctx.resolve(text, edge, listOf("their sum"), "then their sum"))
+        var budget = 1
+        assertEquals("More than their sum", ctx.resolve(text, edge, emptyList(), "then their sum") { budget-- > 0 })
     }
 }

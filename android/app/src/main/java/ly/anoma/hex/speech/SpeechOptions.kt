@@ -163,7 +163,8 @@ internal data class SpeechOptions(val style: Style, val spoken: DictationLanguag
                                    val ramblerRanker: VoiceRanker? = null,
                                    // Only the per-section copy passed to recognition carries these.
                                    val spokenTerms: List<String> = emptyList(),
-                                   val closeCall: ((String) -> Unit)? = null) {
+                                   val closeCall: ((String) -> Unit)? = null,
+                                   val intelligentSmart: Boolean = true) {
     /** The languages the standard model may write in, [spoken] first. */
     val languages get() = candidates.ifEmpty { listOf(spoken) }
     /** These options once the decode chose [heard] among [candidates]: the text is formatted and inserted in it, and it
@@ -252,6 +253,9 @@ internal class SpeechPreferences(private val context: Context) {
     var cleanupMode: CleanupMode
         get() = CleanupMode.saved(prefs.getString("devPlusMode", null))
         set(value) { prefs.edit().putString("devPlusMode", value.name).apply() }
+    var intelligentSmart: Boolean
+        get() = prefs.getBoolean("intelligentSmart", true)
+        set(value) { prefs.edit().putBoolean("intelligentSmart", value).apply() }
     var clean: Boolean
         get() = prefs.getBoolean("clean", true)
         set(value) { prefs.edit().putBoolean("clean", value).apply() }
@@ -336,6 +340,6 @@ internal class SpeechPreferences(private val context: Context) {
         return SpeechOptions(style, spoken, clean, translated, lowercase, endWithPeriod, formatLists, spokenPunctuation,
             vocabulary, fastEnglish, learned, learnFixes, recognitionHints(terms, learned, learnFixes, translated),
             if (customVocabulary) wordReplacements else emptyList(), candidates, cleanupMode = cleanupMode,
-            npuEnglish = fastEnglish && NpuSpeech.enabled(context), manualTerms = terms)
+            npuEnglish = fastEnglish && NpuSpeech.enabled(context), manualTerms = terms, intelligentSmart = intelligentSmart)
     }
 }

@@ -30,7 +30,7 @@ internal object DevPlusCleanup {
         if (options.spoken != DictationLanguage.English && DictationLanguage.English !in options.candidates) return
         val app = context.applicationContext
         if (options.cleanupMode == CleanupMode.Standard) return
-        worker.execute { ready(app) }
+        if (options.cleanupMode != CleanupMode.Intelligent || options.intelligentSmart) worker.execute { ready(app) }
         if (options.cleanupMode.usesS1) S1Worker.prepare(app)
     }
 
@@ -81,8 +81,10 @@ internal object DevPlusCleanup {
               stats: RamblerStats? = null, note: (String) -> Unit = {}, cancelled: () -> Boolean = { false }): String? {
         if (!BuildConfig.DEBUG || text.isBlank() || text.length > 8192) return null
         val app = context.applicationContext
+        val direct = options.cleanupMode == CleanupMode.Intelligent && !options.intelligentSmart && S1Model.installed(app)
+        val fallback = if (direct) "recognized" else "Smart"
         return options.cleanupMode.applyTo({
-            if (cancelled() || expired()) null else timed("Smart", stats) {
+            if (cancelled() || expired()) null else if (direct) text else timed("Smart", stats) {
                 tagText(app, text, options, faster) { cancelled() || expired() }
             }.also {
                 if (it.isNullOrBlank() && options.cleanupMode.usesS1 && !cancelled()) {
@@ -104,12 +106,12 @@ internal object DevPlusCleanup {
             if (result != null && stats != null) stats.accepted++
             if (!cancelled()) when {
                 result == null && expired() -> {
-                    S1Worker.status.value = "Rambler reached its time limit. Kept Smart text."
+                    S1Worker.status.value = "${mode.name} reached its time limit. Kept $fallback text."
                     note(S1Worker.status.value)
                 }
-                result == null -> note("${mode.name} could not use this rewrite. Kept Smart text.")
+                result == null -> note("${mode.name} could not use this rewrite. Kept $fallback text.")
                 selected.enabled && !S1Worker.current(app).enabled -> note("${selected.engine.label} unavailable. Used CPU.")
-                boundary?.revised == true -> note("Rambler revised the preceding text.")
+                boundary?.revised == true -> note("${mode.name} revised the preceding text.")
                 mode == CleanupMode.Rambler && result == tagged.trim() -> note("Rambler left the wording unchanged.")
             }
             result

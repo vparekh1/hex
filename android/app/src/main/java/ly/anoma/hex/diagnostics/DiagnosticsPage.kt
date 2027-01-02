@@ -91,7 +91,7 @@ internal fun DiagnosticsPage() {
         Entry(stringResource(R.string.diagnostics_run_keyboard), status(keyboard) ?: stringResource(R.string.diagnostics_run_keyboard_detail), "",
             if (busy) null else Diagnostics::runInKeyboard)
     }
-    if (BuildConfig.DEBUG) Group("English Rambler") {
+    if (BuildConfig.DEBUG) Group("English cleanup") {
         val waiting = keyboard == Diagnostics.Speed.Waiting
         val queued = "Finish the queued keyboard speed test first."
         for (check in Diagnostics.LabCheck.entries) {
@@ -99,8 +99,8 @@ internal fun DiagnosticsPage() {
             val active = running && labRun.check == check
             val (title, detail) = when (check) {
                 Diagnostics.LabCheck.Performance -> continue
-                Diagnostics.LabCheck.Clip -> "Test Rambler" to
-                    "Check wording, hints and punctuation at a split. Includes the 11-second clip. No microphone."
+                Diagnostics.LabCheck.Clip -> "Intelligent and Rambler" to
+                    "Compare rolling and full cleanup, hints and punctuation. Includes the 11-second clip. No microphone."
                 Diagnostics.LabCheck.Windows -> "Compare context lengths" to
                     "Measure S1-mini on 15, 30, 45, 60 and 90 seconds of fixed English text. Three runs each."
                 Diagnostics.LabCheck.Lengths -> "Compare long rambles" to

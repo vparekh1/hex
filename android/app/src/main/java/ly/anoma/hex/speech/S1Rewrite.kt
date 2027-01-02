@@ -17,7 +17,7 @@ internal object S1Rewrite {
             if (!output.isNullOrBlank()) {
                 val text = TranscriptGuard.checked(original, output, mode == CleanupMode.Rambler)
                 if (text == null) {
-                    report("${mode.name} on $engine failed validation. Kept Smart output.")
+                    report("${mode.name} on $engine failed validation. Kept the input.")
                     return null
                 }
                 val change = if (original.trim() == text) "left the text unchanged" else "rewrote the text"
@@ -26,7 +26,7 @@ internal object S1Rewrite {
             }
             val cause = response.issue ?: "$engine returned no result."
             if (!gpu) {
-                report("$cause Kept Smart output.")
+                report("$cause Kept the input.")
                 return null
             }
             disableGpu(cause)

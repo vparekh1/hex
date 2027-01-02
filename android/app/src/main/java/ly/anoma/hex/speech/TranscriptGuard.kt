@@ -45,6 +45,7 @@ internal object TranscriptGuard {
     private val preambles = listOf("here's the", "here is the", "cleaned transcript", "cleaned text")
     private val fillers = setOf("um", "uh", "er", "ah", "so", "well", "like")
     private val expansions = mapOf(
+        "gonna" to listOf("going", "to"),
         "i'm" to listOf("i", "am"),
         "i've" to listOf("i", "have"),
         "i'll" to listOf("i", "will"),

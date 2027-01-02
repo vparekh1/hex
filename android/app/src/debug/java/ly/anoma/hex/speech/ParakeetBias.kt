@@ -24,8 +24,9 @@ internal class ParakeetBias(private val pieces: List<String>, ranked: List<Strin
     private val current = StringBuilder()
     private var learned = 0
     private var pending: String? = null
-    private var confirmed: String? = null
-    fun closeCall() = confirmed ?: pending
+    private val confirmed = linkedSetOf<String>()
+    fun closeCall(): String? = (confirmed + listOfNotNull(pending)).take(3)
+        .joinToString(" ").ifEmpty { null }
 
     init {
         for ((index, term) in ranked.take(256).withIndex()) add(term, 1f - index / 512f)
@@ -49,8 +50,8 @@ internal class ParakeetBias(private val pieces: List<String>, ranked: List<Strin
         for (c in piece) {
             if (learned >= 8) return
             if (c.isWhitespace() || c in ".,!?;:()") {
-                if (current.length >= 3 && RamblerContext.technical(current.toString())) {
-                    RamblerContext.variants(current.toString()).forEach { add(it, .90f) }
+                if (current.length >= 3 && technical(current.toString())) {
+                    variants(current.toString()).forEach { add(it, .90f) }
                     learned++
                 }
                 current.clear()
@@ -103,25 +104,25 @@ internal class ParakeetBias(private val pieces: List<String>, ranked: List<Strin
         var top = scores[raw]
         if (pieces[raw].isNotEmpty()) {
             val cutoff = top - 1.37f
+            // Reuse the bias scan. Only a close, same-frame whole-word
+            // competitor can reach the on-device language model.
+            val heard = original?.get(raw)?.takeIf { confirmed.size < 3 && it.startsWith(' ') }?.drop(1)
+            val alternative = heard?.let { speechPairs[it] }?.let { " $it" }
+            var tied = false
             top += bonus(pieces[raw])
             for (id in 274 until 8192) {
                 if (id == raw || scores[id] < cutoff) continue
+                if (alternative != null && original?.get(id) == alternative && scores[raw] - scores[id] in 0f..0.35f)
+                    tied = true
                 val score = scores[id] + bonus(pieces[id])
                 if (score > top) { winner = id; top = score }
             }
             if (original != null) {
                 val piece = original[winner]
                 // Wait for a boundary to distinguish a whole word from a prefix.
-                if (pending != null && piece.firstOrNull()?.let { it.isWhitespace() || it in ".,!?" } == true)
-                    confirmed = pending
-                pending = null
-                if (confirmed == null && winner == raw && piece.startsWith(' ')) {
-                    val heard = piece.drop(1)
-                    speechPairs[heard]?.let { other ->
-                        val id = original.indexOf(" $other")
-                        if (id >= 274 && scores[raw] - scores[id] in 0f..0.35f) pending = heard
-                    }
-                }
+                if (piece.firstOrNull()?.let { it.isWhitespace() || it in ".,!?;:" } == true)
+                    pending?.let { confirmed.add(it) }
+                pending = heard.takeIf { tied && winner == raw && confirmed.size < 3 }
                 observe(piece)
             }
             advance(pieces[winner])

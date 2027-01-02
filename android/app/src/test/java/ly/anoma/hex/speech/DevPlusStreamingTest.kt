@@ -4,18 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DevPlusStreamingTest {
-    @Test fun thirtyMinutesStreamInOrderWithBoundedStandardAndRamblerTails() {
-        for (rambler in listOf(false, true)) {
-            val audio = StreamingPcm(true, earlyPauses = rambler, npu = rambler, rambler = rambler)
-            val cap = 16_000 * if (rambler) 10 else 32
-            val label = "rambler=$rambler"
+    @Test fun thirtyMinutesStreamInOrderWithBoundedStandardAndParakeetTails() {
+        for (parakeet in listOf(false, true)) {
+            val audio = StreamingPcm(true, earlyPauses = parakeet, npu = parakeet, intelligent = parakeet)
+            val cap = 16_000 * if (parakeet) 13 else 32
+            val label = "parakeet=$parakeet"
             assertEquals(label, 1800 * 16_000, audio.limit)
             val frame = ShortArray(640)
             var processed = 0
             var sections = 0
             fun accept(snapshot: ShortArray) {
                 assertTrue(label, snapshot.size <= cap)
-                if (rambler) assertTrue(label, snapshot.all { it.toInt() == 1234 })
+                if (parakeet) assertTrue(label, snapshot.all { it.toInt() == 1234 })
                 else for (i in snapshot.indices step 80) {
                     assertEquals(label, (1000 + (processed + i) / 640 % 20000).toShort(), snapshot[i])
                 }
@@ -23,13 +23,13 @@ class DevPlusStreamingTest {
                 sections++
             }
             for (block in 0 until audio.limit / frame.size) {
-                frame.fill(if (rambler) 1234 else (1000 + block % 20000).toShort())
+                frame.fill(if (parakeet) 1234 else (1000 + block % 20000).toShort())
                 audio.add(frame, frame.size, .1, ::accept)
                 if (block == 31 * 25) assertTrue(label, processed > 0)
             }
             val remaining = audio.limit - processed
-            assertTrue(label, if (rambler) remaining <= cap else remaining < cap)
-            if (rambler) audio.finish()?.let(::accept) else accept(requireNotNull(audio.finish()))
+            assertTrue(label, if (parakeet) remaining <= cap else remaining < cap)
+            if (parakeet) audio.finish()?.let(::accept) else accept(requireNotNull(audio.finish()))
             assertEquals(label, audio.limit, processed)
             assertTrue(label, sections >= 60)
         }
@@ -61,5 +61,25 @@ class DevPlusStreamingTest {
                 assertEquals(16000, audio.finish()!!.count { it.toInt() == 4000 })
             } else assertNull(audio.finish())
         }
+    }
+
+    @Test fun parakeetKeepsQuietSpeechAndCutsInsideTheSustainedGap() {
+        val audio = StreamingPcm(true, earlyPauses = true, npu = true)
+        val sections = mutableListOf<ShortArray>()
+        fun feed(frames: Int, value: Short) {
+            val frame = ShortArray(640) { value }
+            repeat(frames) { audio.add(frame, frame.size, value / 32768.0) { sections.add(it) } }
+        }
+        feed(7 * 25, 2000)
+        feed(25, 90) // Soft speech below the old .004 threshold.
+        assertTrue(sections.isEmpty())
+        feed(10, 0)
+        feed(100, 3000)
+        feed(1, 0) // Lower-energy single frame must not displace the gap.
+        feed(14, 3000)
+        assertEquals(1, sections.size)
+        assertEquals(16000, sections.single().count { it.toInt() == 90 })
+        assertFalse(sections.single().any { it.toInt() == 3000 })
+        assertEquals(114 * 640, audio.finish()!!.count { it.toInt() == 3000 })
     }
 }

@@ -5,11 +5,6 @@ internal fun interface VoiceRanker {
     fun prefers(context: String, heard: String, spelling: String): Boolean?
 }
 
-/** Single-word alternatives that exist as whole pieces in Parakeet. A pair
- * is eligible only if both words competed at the same acoustic frame. */
-internal val speechPairs = listOf("their" to "there", "than" to "then", "were" to "where",
-    "from" to "form").flatMap { (a, b) -> listOf(a to b, b to a) }.toMap()
-
 /** Private to one English keyboard recording, on MicCapture's transcription worker.
  * Only a bounded overlap goes through S1 again. Only that overlap can be revised. */
 internal class RamblerContext(private val ranker: VoiceRanker) {
@@ -38,44 +33,44 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         return Boundary(suffix, join, previous.isNotEmpty() && !unfinished)
     }
 
-    /** Called after manual vocabulary and replacements. Only reconsider one
-     * confusable spelling per section, with evidence earlier in this sentence.
-     * Never consult editor contents or move anything into the personal dictionary. */
-    fun resolve(text: String, boundary: Boundary, protected: List<String>, closeCall: String? = null): String {
+    /** Consider at most three independent choices. Parakeet reports a winning
+     * spelling, not its position after replacements, so skip ambiguous repeats. */
+    fun resolve(text: String, boundary: Boundary, protected: List<String>, closeCall: String? = null,
+                canCompare: () -> Boolean = { true }): String {
         val before = if (boundary.join) boundary.prefix else ""
         val input = before + " " + boundary.start(text)
         val start = before.length + 1
         val available = linkedMapOf<String, String>()
-        var tie: MatchResult? = null
-        var duplicates = false
-        for (match in word.findAll(input)) {
+        val excluded = protected.flatMap { term -> word.findAll(term).map { it.value.lowercase() } }.toSet()
+        val ties = closeCall.orEmpty().split(' ').take(3).filter { it in speechPairs }
+        val matches = word.findAll(input).toList()
+        val unique = ties.filter { tie -> matches.count { it.range.first >= start && it.value.equals(tie, true) } == 1 }
+        val output = StringBuilder(text)
+        var shift = 0
+        var attempts = 0
+        for (match in matches) {
             val value = match.value
             if (technical(value)) {
                 for (form in variants(value)) available[form.lowercase()] = form
-            } else if (match.range.first >= start && value.length >= 3 && value.all { it in 'a'..'z' } &&
-                protected.none { it.equals(value, true) }) {
-                if (value == closeCall) {
-                    if (tie != null) duplicates = true
-                    tie = match
-                }
-                val form = available.values.singleOrNull { similar(it.lowercase(), value) }
+            } else if (match.range.first >= start && value.all { it in 'a'..'z' } &&
+                value !in excluded) {
+                val form = if (value in unique) speechPairs[value] else if (value.length >= 3)
+                    available.values.singleOrNull { similar(it.lowercase(), value) } else null
                 if (form != null) {
-                    val left = input.substring(0, match.range.first).trim().takeLast(96)
-                    if (ranker.prefers(left, value, form) == true) {
-                        return text.replaceRange(match.range.first - start, match.range.last + 1 - start, form)
+                    val at = match.range.first - start + shift
+                    val left = (before + " " + boundary.start(output.substring(0, at))).trim().takeLast(96)
+                    if (left.isNotBlank()) {
+                        if (attempts++ >= 3 || !canCompare()) break
+                        if (ranker.prefers(left, value, form) == true) {
+                            output.replace(at, at + value.length, form)
+                            shift += form.length - value.length
+                        }
                     }
-                    return text
                 }
             }
             if (input.getOrNull(match.range.last + 1) in endings) available.clear()
         }
-        val match = tie ?: return text
-        val other = speechPairs[match.value] ?: return text
-        if (duplicates) return text
-        val left = input.substring(0, match.range.first).trim().takeLast(96)
-        return if (left.isNotBlank() && ranker.prefers(left, match.value, other) == true)
-            text.replaceRange(match.range.first - start, match.range.last + 1 - start, other)
-        else text
+        return output.toString()
     }
 
     /** Merge into this recording's private buffer before the single editor insertion. */
@@ -184,15 +179,6 @@ internal class RamblerContext(private val ranker: VoiceRanker) {
         private val connector = Regex("""^(?:[Ff]or|[Tt]o|[Oo]f|[Ww]ith|[Ff]rom|[Aa]nd|[Oo]r|[Bb]ut|[Bb]ecause|[Tt]hat|[Ww]hich|[Tt]han|[Ii]n|[Oo]n|[Aa]t)\b""")
         private val newSentence = Regex("""^(?:for (?:example|instance)|in (?:fact|summary)|on the other hand)\b""", RegexOption.IGNORE_CASE)
         private val endings = setOf('.', '!', '?', '…', '\n')
-        private val acronym = Regex("[A-Z]{3,6}s?")
-        fun technical(value: String): Boolean = acronym.matches(value) ||
-            value.length in 4..32 && value.all { it in 'A'..'Z' || it in 'a'..'z' } &&
-            value.any(Char::isLowerCase) && value.drop(1).any(Char::isUpperCase)
-        fun variants(value: String): List<String> = if (acronym.matches(value)) {
-            val base = value.removeSuffix("s")
-            listOf(base, base + "s")
-        } else listOf(value)
-
         // A weak final stop after a fricative or a common spelling of the same
         // sound. Arbitrary one-letter edits would change too many ordinary words.
         private fun similar(term: String, heard: String): Boolean {
