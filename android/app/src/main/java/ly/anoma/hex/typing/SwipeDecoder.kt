@@ -29,8 +29,8 @@ import kotlin.math.sqrt
  *    from "tied"; a pause on r can;
  * 5. and weighed with the model's frequency of the word after the word before.
  * A letter without a key reads through the keys a person swipes for it: ß through s, French œ and æ
- * through o and e, a and e (iPhone drops those words). Nothing is built ahead or kept between swipes, and a
- * read touches only the mapped model and its own arrays, so it may run off the main thread. */
+ * through o and e, a and e (iPhone drops those words). Only dictionary letter masks are kept between swipes.
+ * The gesture, personal words and key geometry are never part of this index. */
 internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters = Parameters()) {
     /** iPhone's, tuned on synthetic swipes of the autocorrect benchmark's held-out dev sentences (English
      * and Spanish; experiment 2026-11-20-hex-swipe-typing), never its test sentences. */
@@ -188,6 +188,13 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         // -1 - n for extra word n.
         val words = IntList(); val offsets = IntList().also { it.add(0) }; val sequence = IntList()
         val lengths = DoubleList(); val nearness = DoubleList()
+        // Each key pair occurs in many words. Compute its distance only once for this grid.
+        val spans = DoubleArray(keyCount * keyCount)
+        for (a in 0 until keyCount) for (b in 0 until a) {
+            val length = hypot(keys.x[a] - keys.x[b], keys.y[a] - keys.y[b])
+            spans[a * keyCount + b] = length
+            spans[b * keyCount + a] = length
+        }
         val scratch = IntArray(64); val codes = IntArray(64)
         val gestureLength = gesture.length
         fun consider(word: IntArray, size: Int, id: Int) {
@@ -207,7 +214,7 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
                     val k = if (pass == 0) first else keys.second(code)
                     if (k < 0 || k == last) continue
                     if (n >= scratch.size || near[k] > p.nearRadius) return
-                    if (last >= 0) length += hypot(keys.x[last] - keys.x[k], keys.y[last] - keys.y[k])
+                    if (last >= 0) length += spans[last * keyCount + k]
                     squares += near[k] * near[k]
                     scratch[n++] = k; last = k
                 }
@@ -221,10 +228,27 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         val swears = swears
         val extras = extra
         val skipped = extraIndices
+        // Reject impossible spellings before decoding their bytes. Masks are in model codes,
+        // rebuilt for the current grid so alternate layouts and folded letters work as usual.
+        var distant = 0
+        var endings = 0
+        val indexed = model.language == "en" && model.alphabet < Int.SIZE_BITS
+        if (indexed) for (code in 1..model.alphabet) {
+            if (keys.skips(code)) continue
+            val first = keys.first(code)
+            val second = keys.second(code)
+            if (first < 0 || near[first] > p.nearRadius || second >= 0 && near[second] > p.nearRadius)
+                distant = distant or (1 shl code)
+            val end = keys.last(code)
+            if (end >= 0 && endMask and (1L shl end) != 0L) endings = endings or (1 shl code)
+        }
         for ((s, _) in starts) for (code in keys.codesOfKey[s]) {
-            val lo = model.bound(0, model.words, 0, code)
-            val hi = model.bound(lo, model.words, 0, code + 1)
+            val block = if (indexed) model.swipeBlock(code) else null
+            val lo = block?.from ?: model.bound(0, model.words, 0, code)
+            val hi = if (block != null) lo + block.letters.size else model.bound(lo, model.words, 0, code + 1)
             for (i in lo until hi) {
+                if (block != null && (block.letters[i - lo] and distant != 0 ||
+                        endings and (1 shl block.endings[i - lo].toInt()) == 0)) continue
                 if (model.neverSuggest.blocks(i, swears) || i in skipped) continue
                 consider(codes, model.codes(i, codes), i)
             }
@@ -239,13 +263,17 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
         val rowA = DoubleArray(samples); val rowB = DoubleArray(samples)
         val evidenceA = DoubleArray(gesture.evidenceCount + 1); val evidenceB = DoubleArray(gesture.evidenceCount + 1)
         val band = max(1, (p.band * samples).toInt())
+        val shapes = DoubleArray(words.size)
+        val steps = DoubleArray(64)
         fun spatial(c: Int, aligned: Boolean): Double {
             val from = offsets[c]; val to = offsets[c + 1]; val m = to - from
             for (v in from until to) { val k = sequence[v]; vx[v - from] = keys.x[k]; vy[v - from] = keys.y[k] }
-            resample(vx, vy, m, lengths[c], templateX, templateY)
+            for (v in from + 1 until to) steps[v - from - 1] = spans[sequence[v - 1] * keyCount + sequence[v]]
+            resample(vx, vy, m, lengths[c], templateX, templateY, steps)
             val location = if (aligned) warpedDistance(gesture.pointsX, gesture.pointsY, templateX, templateY, band, rowA, rowB)
                 else meanSquaredDistance(gesture.pointsX, gesture.pointsY, templateX, templateY)
-            val shape = shapeDistance(gesture.shapeX, gesture.shapeY, templateX, templateY)
+            val shape = if (aligned) shapes[c] else
+                shapeDistance(gesture.shapeX, gesture.shapeY, templateX, templateY).also { shapes[c] = it }
             val evidence = if (aligned) evidenceCost(vx, vy, m, gesture, p, evidenceA, evidenceB) else 0.0
             return startCost[sequence[from]] + endCost[sequence[to - 1]] + p.locationWeight * location + p.shapeWeight * shape + evidence
         }
@@ -255,14 +283,14 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
                 startCost[sequence[offsets[c]]] + endCost[sequence[offsets[c + 1] - 1]] + p.locationWeight * nearness[c] +
                     p.lmWeight * lmCost(words[c], -1, extras)
             }
-            pool = pool.sortedWith(compareBy { rough[it] }).take(p.prefilter).toIntArray()
+            pool = lowest(rough, p.prefilter)
         }
         val quick = DoubleArray(pool.size) { spatial(pool[it], aligned = false) + p.lmWeight * lmCost(words[pool[it]], -1, extras) }
-        val order = pool.indices.sortedWith(compareBy { quick[it] })
+        val order = lowest(quick, max(limit, p.shortlist))
 
         val previousWord = previous?.let { model.index(it.lowercase()) } ?: -1
         val scored = ArrayList<Pair<Int, Double>>()
-        for (q in order.take(max(limit, p.shortlist))) {
+        for (q in order) {
             val c = pool[q]
             val word = words[c]
             if (word >= 0 && model.neverSuggest.blocksFollowing(word, swears, previousWord)) continue
@@ -407,8 +435,38 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
             return sqrt(best)
         }
 
+        // Keep a max-heap of just the best candidates. Break ties by original position,
+        // matching the two stable sorts without boxing or sorting the discarded tail.
+        private fun lowest(cost: DoubleArray, limit: Int): IntArray {
+            val heap = IntArray(min(cost.size, limit)) { it }
+            if (heap.isEmpty()) return heap
+            fun worse(a: Int, b: Int): Boolean {
+                val cmp = cost[a].compareTo(cost[b])
+                return cmp > 0 || cmp == 0 && a > b
+            }
+            fun sink(start: Int, size: Int, value: Int) {
+                var i = start
+                while (i * 2 + 1 < size) {
+                    var child = i * 2 + 1
+                    if (child + 1 < size && worse(heap[child + 1], heap[child])) child++
+                    if (!worse(heap[child], value)) break
+                    heap[i] = heap[child]
+                    i = child
+                }
+                heap[i] = value
+            }
+            for (i in heap.size / 2 - 1 downTo 0) sink(i, heap.size, heap[i])
+            for (i in heap.size until cost.size) if (worse(heap[0], i)) sink(0, heap.size, i)
+            for (i in heap.lastIndex downTo 1) {
+                val root = heap[0]
+                sink(0, i, heap[i])
+                heap[i] = root
+            }
+            return heap
+        }
+
         /** The first [count] points of a line [length] long, evenly spaced along it into the outputs, first and last included. */
-        fun resample(lx: DoubleArray, ly: DoubleArray, count: Int, length: Double, outX: DoubleArray, outY: DoubleArray) {
+        fun resample(lx: DoubleArray, ly: DoubleArray, count: Int, length: Double, outX: DoubleArray, outY: DoubleArray, steps: DoubleArray? = null) {
             val samples = outX.size
             outX[0] = lx[0]; outY[0] = ly[0]
             outX[samples - 1] = lx[count - 1]; outY[samples - 1] = ly[count - 1]
@@ -416,13 +474,13 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
             val step = length / (samples - 1)
             var segment = 0
             var walked = 0.0
-            var span = hypot(lx[min(1, count - 1)] - lx[0], ly[min(1, count - 1)] - ly[0])
+            var span = steps?.get(0) ?: hypot(lx[min(1, count - 1)] - lx[0], ly[min(1, count - 1)] - ly[0])
             for (i in 1 until samples - 1) {
                 val target = step * i
                 while (walked + span < target && segment < count - 2) {
                     walked += span
                     segment++
-                    span = hypot(lx[segment + 1] - lx[segment], ly[segment + 1] - ly[segment])
+                    span = steps?.get(segment) ?: hypot(lx[segment + 1] - lx[segment], ly[segment + 1] - ly[segment])
                 }
                 val b = min(segment + 1, count - 1)
                 val t = if (span > 0) ((target - walked) / span).coerceIn(0.0, 1.0) else 0.0
@@ -473,8 +531,10 @@ internal class SwipeDecoder(val model: TypingModel, val parameters: Parameters =
             var prev = rowA; var cur = rowB
             prev.fill(Double.POSITIVE_INFINITY)
             for (i in 0 until n) {
-                cur.fill(Double.POSITIVE_INFINITY)
                 val lo = max(0, i - band); val hi = min(n - 1, i + band)
+                // Only the cells immediately bordering the band can be read from outside it.
+                if (lo > 0) cur[lo - 1] = Double.POSITIVE_INFINITY
+                if (hi + 1 < n) cur[hi + 1] = Double.POSITIVE_INFINITY
                 for (j in lo..hi) {
                     val dx = ax[i] - bx[j]; val dy = ay[i] - by[j]
                     val c = dx * dx + dy * dy

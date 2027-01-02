@@ -159,7 +159,7 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
             val row = LinearLayout(context)
             body.addView(row)
             for (index in 0..2) {
-                val view = ImageView(context).apply {
+                val view = MediaTile(context).apply {
                     setPadding(dp(3), dp(3), dp(3), dp(3))
                     scaleType = ImageView.ScaleType.FIT_CENTER
                 }
@@ -167,7 +167,10 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                 val item = batch.getOrNull(index) ?: continue
                 view.contentDescription = item.title + if (item.id in saved) ", saved" else ""
                 view.isFocusable = true
-                load(item, view, sources[item.id])
+                val request = generation
+                view.loadWhenVisible {
+                    if (current(request) && (!remote || online(request))) load(item, view, sources[item.id])
+                }
             }
         }
         val footer = LinearLayout(context).apply { gravity = Gravity.CENTER }
@@ -197,7 +200,7 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
         }
     }
 
-    private fun load(item: Reaction, view: ImageView, remote: TenorGif?) {
+    private fun load(item: Reaction, view: MediaTile, remote: TenorGif?) {
         val request = generation
         val cached = remote == null || catalog.any { it.id == item.id }
         val worker = if (cached) GifLibrary.io else network
@@ -230,8 +233,7 @@ internal class GifPage(private val ime: HexKeyboard, private val body: LinearLay
                     return@post
                 }
                 playing.add(animation)
-                view.setImageDrawable(animation)
-                animation.start()
+                view.showPreview(animation)
                 fun select(save: Boolean) {
                     if (busy || !current(request) || remote != null && !online(request)) return
                     val local = file

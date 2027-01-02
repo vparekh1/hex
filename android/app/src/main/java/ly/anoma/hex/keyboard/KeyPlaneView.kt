@@ -1188,8 +1188,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
         }
         val x = dx + e.getX(index); val y = dy + e.getY(index)
-        if ((e.actionMasked != MotionEvent.ACTION_UP && e.actionMasked != MotionEvent.ACTION_POINTER_UP) ||
-            st.drawn[st.count - 1] != x || st.ys[st.count - 1] != y) {
+        val lifting = e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_POINTER_UP
+        if (!lifting || st.drawn[st.count - 1] != x || st.ys[st.count - 1] != y) {
             st.add(joinedX(x), y, e.eventTime / 1000.0, x)
             if (active) trail.add(x.toFloat(), (y + rows.top).toFloat())
         }
@@ -1204,7 +1204,8 @@ internal class KeyPlaneView(context: Context, private val ime: HexKeyboard, priv
             trail.begin(List(st.count) { floatArrayOf(st.drawn[it].toFloat(), (st.ys[it] + rows.top).toFloat()) })
             preview.next()
         }
-        swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores, s.strength) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
+        // Finger-up immediately performs the final decode and invalidates any pending preview.
+        if (!lifting) swipe?.let { s -> preview.schedule(st, s.reader, grid, s.previous, s.scores, s.strength) { words -> if (swipe === s) ime.engine.swipePreview(words) } }
         return true
     }
 

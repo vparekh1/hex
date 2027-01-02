@@ -16,6 +16,10 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
     private var language = ""
     private var latest: Request? = null
     private var ready: TypingScores? = null
+    // EnglishRepair compares the previous two word boundaries. Keep only completed keyboard
+    // rows for this field (~376 KiB). Speculative alternatives never enter this history.
+    private var prior: Pair<String, TypingScores>? = null
+    private var earlier: Pair<String, TypingScores>? = null
     private var running = false
     private var closed = false
     private var epoch = 0L
@@ -64,6 +68,10 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         val key = key(text)
         if (key.isEmpty() && !(alternatives && language == "en")) return
         if (latest?.key == key) return
+        if (language == "en") ready?.let { row ->
+            earlier = prior
+            prior = checkNotNull(latest).key to row
+        }
         latest = Request(key, language)
         ready = null
         schedule()
@@ -106,15 +114,30 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
                 } ?: continue
                 try {
                     work(result, Predictor { text ->
-                        if (synchronized(this) { latest !== request }) throw Stale()
-                        model.predict(key(text))
+                        val prefix = key(text)
+                        val hit = synchronized(this) {
+                            if (latest !== request) throw Stale()
+                            when (prefix) {
+                                prior?.first -> prior?.second
+                                earlier?.first -> earlier?.second
+                                else -> null
+                            }
+                        }
+                        hit ?: model.predict(prefix)
                     })
                 } catch (_: Stale) { /* superseded during a repair */ }
             } catch (e: Throwable) {
                 if (e !is Exception && e !is LinkageError && e !is OutOfMemoryError) throw e
                 // An absent ABI, asset or memory must never prevent ordinary typing.
                 network = null
-                synchronized(this) { closed = true; latest = null; running = false }
+                synchronized(this) {
+                    closed = true
+                    latest = null
+                    ready = null
+                    prior = null
+                    earlier = null
+                    running = false
+                }
                 worker.shutdown()
                 return
             }
@@ -157,6 +180,8 @@ internal class NeuralContext(private val load: (String) -> Predictor) {
         epoch++
         latest = null
         ready = null
+        prior = null
+        earlier = null
         schedule()
     }
 

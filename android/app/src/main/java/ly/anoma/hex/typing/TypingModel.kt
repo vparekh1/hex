@@ -66,6 +66,35 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
         for (i in 0 until n) out[i] = u8(blob + from + i)
         return n
     }
+    // Per-letter blocks are built on first use, then shared across keyboard and
+    // GIF search readers. These contain dictionary metadata only. Codes can include apostrophes,
+    // which have no key and never constrain a gesture. Keep the same 64-code limit as SwipeDecoder.
+    class SwipeBlock(val from: Int, val letters: IntArray, val endings: ByteArray)
+    private val swipeBlocks = java.util.concurrent.atomic.AtomicReferenceArray<SwipeBlock>(alphabet + 1)
+    fun swipeBlock(code: Int): SwipeBlock {
+        swipeBlocks.get(code)?.let { return it }
+        val lo = bound(0, words, 0, code)
+        val count = bound(lo, words, 0, code + 1) - lo
+        val masks = IntArray(count)
+        val last = ByteArray(count)
+        val skip = apostrophe
+        for (i in 0 until count) {
+            val begin = start(lo + i)
+            var mask = 0
+            var end = 0
+            for (j in begin until minOf(start(lo + i + 1), begin + 64)) {
+                val c = u8(blob + j)
+                if (c != skip) {
+                    mask = mask or (1 shl c)
+                    end = c
+                }
+            }
+            masks[i] = mask
+            last[i] = end.toByte()
+        }
+        return SwipeBlock(lo, masks, last).also { swipeBlocks.compareAndSet(code, null, it) }
+    }
+
     fun languageCost(prev: Int, word: Int): Double {
         val backoff = 0.92 + frequencyCost(word) * 0.125
         val pair = pair(prev, word)
@@ -156,23 +185,46 @@ internal class TypingModel private constructor(private val data: ByteBuffer, val
             }
         }
         val context = neverSuggest.restrictedContext(previous)
-        val best = IntArray(2) { -1 }; val ranks = IntArray(2) { Int.MAX_VALUE }
-        var next = if (link < end) int(seconds + 4 * link) else hi
-        for (i in lo until hi) {
-            val unigram = u8(uni + i)
-            var cost = unigram + 7 // 0.92 nats of unigram backoff, in eighths of a nat.
-            if (i == next) {
-                cost = minOf(cost, u8(bi + link))
-                link++
-                next = if (link < end) int(seconds + 4 * link) else hi
+        val best = IntArray(2) { -1 }
+        val ranks = IntArray(2) { Int.MAX_VALUE }
+        fun offer(i: Int, cost: Int) {
+            val rank = cost * 256 + frequencyCost(i)
+            if (rank > ranks[1] || length(i) !in prefix.length + 1..prefix.length + 8 ||
+                neverSuggest.blocks(i, swears, context)) return
+            if (rank < ranks[0] || rank == ranks[0] && i < best[0]) {
+                best[1] = best[0]; ranks[1] = ranks[0]
+                best[0] = i; ranks[0] = rank
+            } else if (rank < ranks[1] || rank == ranks[1] && i < best[1]) {
+                best[1] = i; ranks[1] = rank
             }
-            val rank = cost * 256 + unigram
-            if (length(i) <= prefix.length || length(i) > prefix.length + 8 || rank >= ranks[1]) continue
-            if (neverSuggest.blocks(i, swears, context)) continue
-            if (rank < ranks[0]) { best[1] = best[0]; ranks[1] = ranks[0]; best[0] = i; ranks[0] = rank }
-            else { best[1] = i; ranks[1] = rank }
+        }
+
+        // Only words with an improved pair score can displace the two best unigrams.
+        // Cache dictionary ranges and flags only. Retain the original word-index tie break.
+        val seeds = synchronized(pairSeeds) {
+            pairSeeds.getOrPut(SeedKey(r, prefix.length, swears, context)) {
+                for (i in lo until hi) offer(i, frequencyCost(i) + 7)
+                best.copyOf()
+            }
+        }
+        best.fill(-1); ranks.fill(Int.MAX_VALUE)
+        for (i in seeds) if (i >= 0) {
+            val at = pair(previous, i)
+            offer(i, minOf(frequencyCost(i) + 7, if (at < 0) Int.MAX_VALUE else u8(bi + at)))
+        }
+        while (link < end) {
+            val i = int(seconds + 4 * link)
+            if (i >= hi) break
+            val cost = u8(bi + link++)
+            if (cost >= frequencyCost(i) + 7) continue
+            if (i == seeds[0] || i == seeds[1]) continue
+            offer(i, cost)
         }
         return best.filter { it >= 0 }.toIntArray()
+    }
+    private data class SeedKey(val range: Long, val depth: Int, val swears: Boolean, val context: Int)
+    private val pairSeeds = object : LinkedHashMap<SeedKey, IntArray>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<SeedKey, IntArray>?) = size > 256
     }
     // exp(-cost) for each stored unigram cost byte (cost = byte / 8 nats).
     private val frequency = DoubleArray(256) { kotlin.math.exp(-it / 8.0) }

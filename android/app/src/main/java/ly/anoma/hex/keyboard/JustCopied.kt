@@ -38,5 +38,5 @@ internal object JustCopied {
         if (secure || item.sensitive) "•".repeat(item.pasteText.length) else label(item.text)
 
     /** The chip's words: the text's first line that isn't blank, trimmed. */
-    fun label(text: String) = ClipboardRules.preview(text).lineSequence().first()
+    fun label(text: String) = text.lineSequence().map(String::trim).firstOrNull(String::isNotEmpty).orEmpty()
 }

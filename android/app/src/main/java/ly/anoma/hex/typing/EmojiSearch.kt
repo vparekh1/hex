@@ -20,6 +20,20 @@ internal class EmojiSearch private constructor(private val emoji: List<String>, 
 
     private val index = emoji.withIndex().associate { (i, e) -> e to i }
 
+    // Built together with the catalog on the existing index worker. Each bucket lists an
+    // emoji once in catalog order, even when its name and keywords share a prefix.
+    private val prefixes: Map<String, IntArray> = run {
+        val buckets = HashMap<String, MutableList<Int>>()
+        fun indexWords(words: List<String>, i: Int) {
+            for (word in words) for (size in 1..minOf(word.length, 2)) {
+                val bucket = buckets.getOrPut(word.take(size)) { ArrayList() }
+                if (bucket.lastOrNull() != i) bucket.add(i)
+            }
+        }
+        for (i in emoji.indices) { indexWords(names[i], i); indexWords(keywords[i], i) }
+        buckets.mapValues { it.value.toIntArray() }
+    }
+
     /** The emoji [query] finds, best first: each of its words must start a word of the emoji's name or keywords. A
      * whole name word scores 4, a name prefix 3, a whole keyword 2 and a keyword prefix 1; among equals a short name
      * the query fills ("red heart") beats a long one it only touches, then [boost] (your use, 0 to 1), then catalog
@@ -27,8 +41,9 @@ internal class EmojiSearch private constructor(private val emoji: List<String>, 
     fun search(query: String, limit: Int = 80, boost: (String) -> Float = { 0f }): List<String> {
         val terms = words(query).sortedByDescending { it.length }
         if (terms.isEmpty()) return emptyList()
+        val candidates = prefixes[terms.first().take(2)] ?: return emptyList()
         val scored = ArrayList<Pair<Int, Float>>()
-        for (i in emoji.indices) {
+        for (i in candidates) {
             var total = 0f
             var all = true
             for (term in terms) {
@@ -75,13 +90,14 @@ internal class EmojiSearch private constructor(private val emoji: List<String>, 
             return EmojiSearch(emoji, names, keywords)
         }
 
+        private val separators = Regex("""[^\p{L}\p{N}']+""")
         private val marks = Regex("\\p{Mn}+")
 
         /** Folded words, as the iPhone's EmojiText.words: accents dropped, lowercased, curly apostrophes straightened,
          * split on anything but letters, digits and apostrophes, an apostrophe's tail dropped ("that's" → "that"). */
         fun words(text: String): List<String> =
             marks.replace(Normalizer.normalize(text.replace('\u2019', '\''), Normalizer.Form.NFD), "").lowercase()
-                .split(Regex("[^\\p{L}\\p{N}']+"))
+                .split(separators)
                 .mapNotNull { part -> part.substringBefore('\'').takeIf { it.isNotEmpty() } }
     }
 }

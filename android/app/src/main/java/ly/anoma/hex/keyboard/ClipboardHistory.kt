@@ -129,8 +129,9 @@ internal object ClipboardRules {
     /** Labs › Keyboard › Delete all copied texts: offered only while a text is pinned, since Clear deletes the rest. */
     fun canDeleteAll(enabled: Boolean, items: List<ClipboardItem>) = enabled && items.any { it.pinned }
 
-    /** How a kept text reads in the panel: its own lines, each trimmed, without the blank ones. */
-    fun preview(text: String) = text.lines().map(String::trim).filter(String::isNotEmpty).joinToString("\n")
+    /** Three visible lines and one more so TextView can still show an ellipsis. */
+    fun preview(text: String) = text.lineSequence().map(String::trim).filter(String::isNotEmpty)
+        .take(4).joinToString("\n")
 }
 
 /** Whether Hex listens for copies at all: only while the lab is on. Off, the listener is never added and the

@@ -90,6 +90,11 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
     private val path = android.graphics.Path()
     private var count = 0
     private var live = false
+    private var expiryPending = false
+    private val expire = Runnable {
+        expiryPending = false
+        if (live) view.invalidate()
+    }
     private var fade = 1f
     private var fading: ValueAnimator? = null
 
@@ -110,6 +115,7 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
 
     /** The finger lifted: the trail fades out. */
     fun fade() {
+        cancelExpiry()
         live = false
         if (!showing || !ValueAnimator.areAnimatorsEnabled()) { clear(); return }
         fading = ValueAnimator.ofFloat(1f, 0f).apply {
@@ -122,7 +128,13 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
         }
     }
 
+    private fun cancelExpiry() {
+        if (expiryPending) view.removeCallbacks(expire)
+        expiryPending = false
+    }
+
     fun clear() {
+        cancelExpiry()
         fading?.cancel(); fading = null
         live = false; count = 0; fade = 1f
         view.invalidate()
@@ -139,7 +151,10 @@ internal class SwipeTrail(private val view: View, color: Int, width: Float) {
         for (i in first + 1 until count) path.lineTo(xs[i], ys[i])
         paint.alpha = (alpha * fade).toInt().coerceIn(0, 255)
         canvas.drawPath(path, paint)
-        if (live) view.postInvalidateOnAnimation()
+        // Movement already schedules a frame. A stationary trail changes only when another
+        // point expires, and never loses the last segment. Fade has its own animator.
+        if (live && !expiryPending && first < count - 2)
+            expiryPending = view.postDelayed(expire, TAIL_MS + 1 - (now - at[first]))
     }
 }
 

@@ -109,10 +109,10 @@ internal class ClipboardPage(private val context: Context, private val body: Lin
             }
         }
         if (item.image != null) {
-            face.addView(ImageView(context).apply {
+            face.addView(MediaTile(context).apply {
                 scaleType = ImageView.ScaleType.FIT_START
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                ClipboardImages.bind(this, item.image)
+                loadWhenVisible { ClipboardImages.bind(this, item.image) }
             }, LinearLayout.LayoutParams(0, dp(88f), 1f))
         } else face.addView(text(ClipboardRules.preview(item.text), 15f, 450, R.color.ink).apply {
             maxLines = if (held) 2 else 3; ellipsize = TextUtils.TruncateAt.END
