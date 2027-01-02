@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.35",
+  "version": "0.2.4-dev-plus.36",
   "source": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
   "previous": "639c14d35d396c255a10f48bb2e7d770b1d610e2",
-  "plus": "f97aef1ccb0e99b9173d90f1a89d9b8f5a451233",
-  "previous_plus": "551059242529cc318da398f30fcb77c6c3d0bd5e",
-  "inputs": "ed8c462d73deb28b7dc448a29cfb97600028bbc8ed10e2412e066e6fbc844f1e",
-  "previous_inputs": "168f3cac843165db17a63c312bfd8085a483c9cd247f15e42763d280ebce9c07",
-  "run_id": 53246508583,
-  "nightly_number": 48,
-  "run_number": 35,
-  "artifact_id": 18445460761,
-  "version_code": 40,
+  "plus": "f15335bf7ee23c5a53558c89a204f82c8402d58d",
+  "previous_plus": "f97aef1ccb0e99b9173d90f1a89d9b8f5a451233",
+  "inputs": "fffa8793e5615fedeb374daf3632d989ec65406ebcce59610907240e026019e5",
+  "previous_inputs": "ed8c462d73deb28b7dc448a29cfb97600028bbc8ed10e2412e066e6fbc844f1e",
+  "run_id": 53248226920,
+  "nightly_number": 49,
+  "run_number": 36,
+  "artifact_id": 18445269463,
+  "version_code": 41,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53246508583/artifacts/18445460761",
-  "sha256": "c3f6d171bc9fd3b2c871704f8b31df4deeb830b8dae728f9cabe8bae4a4584d4",
-  "created_at": "2027-01-02T04:18:18Z",
-  "expires_at": "2027-01-16T04:18:14Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53248226920/artifacts/18445269463",
+  "sha256": "91629b64c17d1721c652a21a9a8366e31562159680b4af1ef8753d576a9307f8",
+  "created_at": "2027-01-02T04:34:10Z",
+  "expires_at": "2027-01-16T04:34:06Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "f97aef1ccb0e99b9173d90f1a89d9b8f5a451233",
-      "title": "Scroll continuously through GIF results and release distant previews"
+      "commit": "f15335bf7ee23c5a53558c89a204f82c8402d58d",
+      "title": "Offer on-device English reactions on the GIF key and search only on tap"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-40-18445460761/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-41-18445269463/Hex-Dev-Plus.apk"
 }
