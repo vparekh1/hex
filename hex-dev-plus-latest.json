@@ -1,28 +1,28 @@
 {
-  "version": "0.2.4-dev-plus.30",
+  "version": "0.2.4-dev-plus.31",
   "source": "2096f79feda2da8405099a78fd3530df4b3220df",
   "previous": "2096f79feda2da8405099a78fd3530df4b3220df",
-  "plus": "4fadbe8cbbc2f0a75daaa4008f804d967a7b3ee2",
-  "previous_plus": "ef6c09b01509a7819c85a69ec48e2092865fdb97",
-  "inputs": "b93dff8e28d4efbb9b92c4aabb51477d0f2a9d85f0eb4c521acfa77d707d9ce6",
-  "previous_inputs": "958a7231ff5c19f0f304337661a81b980d66961788a4f27727dbafff0fbaf0b5",
-  "run_id": 53232467360,
-  "nightly_number": 43,
-  "run_number": 30,
-  "artifact_id": 18439439306,
-  "version_code": 35,
+  "plus": "95598b56a2c2746c479d5b800df33cccdbdca243",
+  "previous_plus": "4fadbe8cbbc2f0a75daaa4008f804d967a7b3ee2",
+  "inputs": "183e2a4d3407887d486a3acdab70d260625564e2bf372496fc4e4dbea66c2c44",
+  "previous_inputs": "b93dff8e28d4efbb9b92c4aabb51477d0f2a9d85f0eb4c521acfa77d707d9ce6",
+  "run_id": 53238257185,
+  "nightly_number": 44,
+  "run_number": 31,
+  "artifact_id": 18442072461,
+  "version_code": 36,
   "signer_sha256": "b6320763648e8d70444bf12a982aeeee9cc77b76e21db04702a0ebc660e00144",
   "first_stable": false,
-  "download": "https://github.com/vparekh1/hex/actions/runs/53232467360/artifacts/18439439306",
-  "sha256": "672b6439b509eaf92f75ca0a34505848254038fdb620a3d00f88b81fa98a8531",
-  "created_at": "2027-01-02T02:19:28Z",
-  "expires_at": "2027-01-16T02:19:26Z",
+  "download": "https://github.com/vparekh1/hex/actions/runs/53238257185/artifacts/18442072461",
+  "sha256": "f1141b8c2adb619b589881f443fc29ccbf74a41d465d33195503ad0bcb459242",
+  "created_at": "2027-01-02T03:19:08Z",
+  "expires_at": "2027-01-16T03:19:06Z",
   "changes": [
     {
       "repository": "vparekh1/hex",
-      "commit": "4fadbe8cbbc2f0a75daaa4008f804d967a7b3ee2",
-      "title": "Add toolbar GIF search with the full Hex keyboard and a double-chevron menu button"
+      "commit": "95598b56a2c2746c479d5b800df33cccdbdca243",
+      "title": "Speed up swipe decoding and English repairs, and defer offscreen media work"
     }
   ],
-  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-35-18439439306/Hex-Dev-Plus.apk"
+  "release": "https://github.com/vparekh1/hex/releases/download/dev-plus-36-18442072461/Hex-Dev-Plus.apk"
 }
